@@ -8,7 +8,7 @@
 (() => {
   "use strict";
 
-  const DATA_URL = "data/dictionary.json?v=382ff1d3e8";
+  const DATA_URL = "data/dictionary.json?v=53448939d0";
   const LANGS = ["ru", "en", "de", "lt", "lv", "pl"];
   const LANGSET = new Set(LANGS);
 
@@ -387,11 +387,15 @@
 
   function glossToken(word, dst, limit = 3) {
     const q = fold(word);
-    const hits = [], seen = new Set();
+    const hits = [], index = new Map();
     const push = (e, kind, tag) => {
-      if (seen.has(e.id)) return;
-      seen.add(e.id);
-      hits.push([e, kind, tag]);
+      if (index.has(e.id)) {
+        const item = hits[index.get(e.id)];
+        if (tag && !item[3].includes(tag)) item[3].push(tag);
+        return;
+      }
+      index.set(e.id, hits.length);
+      hits.push([e, kind, tag, tag ? [tag] : []]);
     };
     const headHits = DB.headMap.get(q) || [];
     for (const e of headHits) push(e, "headword", "");
@@ -405,8 +409,10 @@
         for (const e of DB.headMap.get(key) || []) push(e, "headword", "");
       }
     }
-    return hits.slice(0, limit).map(([e, kind, tag]) => ({
-      headword: e.h, id: e.id, kind, tag, tag_label: tagLabel(tag),
+    return hits.slice(0, limit).map(([e, kind, tag, tags]) => ({
+      headword: e.h, id: e.id, kind, tag, tags,
+      tag_label: tagLabel(tag),
+      tags_label: tags.map(tagLabel).filter(Boolean).join(" / "),
       pos: e.pos, pos_ru: POS_RU[e.pos] || e.pos || "", gender: e.gender,
       translation: e.t[dst] || [], all_translations: e.t,
     }));

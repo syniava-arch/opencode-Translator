@@ -299,7 +299,7 @@
   </footer>
 </div>
 
-<script src="app.js?v=382ff1d3e8"></script>
+<script src="app.js?v=53448939d0"></script>
 <script>
 const LANGS = {ru:"Русский", en:"English", de:"Deutsch", lt:"Lietuvių", lv:"Latviešu", pl:"Polski"};
 const state = {lang:"ru", q:"", results:[], active:-1, sug:[]};
@@ -536,7 +536,7 @@ function renderGloss(d, src, dst){
       return it.a.map((x, i) => {
         const lemma = x.headword && x.headword.toLowerCase() !== it.w.toLowerCase()
           ? ` · <span style="font-family:var(--serif)">${esc(x.headword)}</span>` : "";
-        const tag = x.tag_label ? ` · ${esc(x.tag_label)}` : "";
+        const tag = (x.tags_label || x.tag_label) ? ` · ${esc(x.tags_label || x.tag_label)}` : "";
         const pos = x.pos_ru ? ` · ${esc(x.pos_ru)}` : "";
         return `<div class="gloss-item">${i===0?`<b>${esc(it.w)}</b> → `:`<span style="opacity:.7">${esc(it.w)} → </span>`}
           <span class="tr">${esc((x.translation||[]).join("; ") || "—")}</span>${lemma}${pos}${tag}</div>`;
@@ -567,14 +567,25 @@ function rewriteTokens(d, dst){
   const tokens = [];
   for (const tok of d.tokens || []) {
     if (tok.space) continue;
-    const a = tok.analysis?.[0] || null;
-    const gloss = a ? (a.all_translations?.[dst] || a.translation || []) : [];
+    const analyses = tok.analysis || [];
+    const gloss = [], tags = [];
+    let lemma = "", pos = "";
+    for (const a of analyses.slice(0, 3)) {
+      if (!lemma && a.headword) lemma = a.headword;
+      if (!pos && a.pos) pos = a.pos;
+      for (const t of (a.tags?.length ? a.tags : (a.tag ? [a.tag] : []))) {
+        if (!tags.includes(t)) tags.push(t);
+      }
+      for (const g of (a.all_translations?.[dst] || a.translation || [])) {
+        if (!gloss.includes(g)) gloss.push(g);
+      }
+    }
     tokens.push({
       token: tok.token,
-      lemma: a?.headword || "",
-      pos: a?.pos || "",
-      tag: a?.tag || "",
-      gloss: gloss.slice(0, 4),
+      lemma,
+      pos,
+      tag: tags.join(" / "),
+      gloss: gloss.slice(0, 6),
     });
   }
   return tokens;
