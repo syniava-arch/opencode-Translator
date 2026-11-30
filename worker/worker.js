@@ -5,14 +5,14 @@
  * Переменные:
  *   ALLOWED_ORIGIN — разрешённые Origin через запятую
  *                    (https://syniava-arch.github.io,http://127.0.0.1:8765)
- *   GROQ_MODEL     — необязательно, по умолчанию llama-3.3-70b-versatile
+ *   GROQ_MODEL     — необязательно, по умолчанию openai/gpt-oss-120b
  *
  * POST /  { text, dst, tokens:[{token, lemma, pos, tag, gloss}] }
  * 200    { sentence, model }
  * Ошибки { error } с кодом 4xx/5xx.
  */
 
-const DEFAULT_MODEL = "llama-3.3-70b-versatile";
+const DEFAULT_MODEL = "openai/gpt-oss-120b";
 const MAX_TOKENS = 120;
 const MAX_TEXT = 1500;
 
@@ -107,6 +107,14 @@ export default {
     ];
 
     const model = env.GROQ_MODEL || DEFAULT_MODEL;
+    const payload = {
+      model,
+      messages,
+      temperature: 0.2,
+      max_tokens: 700,
+    };
+    // GPT-OSS — reasoning-модель; для одной фразы хватает низкого усилия.
+    if (/^openai\/gpt-oss/.test(model)) payload.reasoning_effort = "low";
     let upstream;
     try {
       upstream = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -115,12 +123,7 @@ export default {
           "Authorization": `Bearer ${env.GROQ_API_KEY}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          model,
-          messages,
-          temperature: 0.2,
-          max_tokens: 400,
-        }),
+        body: JSON.stringify(payload),
       });
     } catch (err) {
       return json({ error: `groq request failed: ${String(err)}` }, 502, cors);

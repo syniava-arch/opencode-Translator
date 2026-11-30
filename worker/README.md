@@ -28,9 +28,16 @@ https://prussian-rewrite.<ваш-поддомен>.workers.dev
 |---|---|---|
 | `GROQ_API_KEY` | Secret | ключ из console.groq.com |
 | `ALLOWED_ORIGIN` | Text | `https://syniava-arch.github.io,http://127.0.0.1:8765,http://localhost:8765` |
-| `GROQ_MODEL` | Text (необязательно) | `llama-3.3-70b-versatile` |
+| `GROQ_MODEL` | Text (необязательно) | `openai/gpt-oss-120b` |
 
 После добавления секрета нажмите **Deploy**, чтобы переменные применились.
+
+Если панель показывает «Update your Wrangler configuration with these changes
+to keep deployments in sync» — это необязательная подсказка для проектов,
+которые деплоятся через `wrangler.jsonc`. При деплое из панели её можно
+игнорировать. Но проверьте пары «имя → значение»: в сниппете не должно быть
+`GROQ_API_KEY` со списком Origin — там должен быть только ключ Groq, а список
+Origin относится к `ALLOWED_ORIGIN`.
 
 ## 3. Проверка
 
@@ -47,26 +54,37 @@ curl -s https://prussian-rewrite.<поддомен>.workers.dev \
   -H 'Origin: https://syniava-arch.github.io' \
   -H 'Content-Type: application/json' \
   -d '{
-    "text": "Mīniks saulīkan weddi",
+    "text": "Mēniks saulīkan weddi",
     "dst": "ru",
     "tokens": [
-      {"token":"Mīniks","lemma":"mīniks","pos":"noun","tag":"sg.nom","gloss":["месяц"]},
-      {"token":"saulīkan","lemma":"saulīka","pos":"noun","tag":"sg.acc","gloss":["солнышко"]},
+      {"token":"Mēniks","lemma":"mēniks","pos":"noun","tag":"sg.nom","gloss":["месяц","луна"]},
+      {"token":"saulīkan","lemma":"saulīka","pos":"noun","tag":"sg.acc / pl.gen","gloss":["солнышко"]},
       {"token":"weddi","lemma":"westun","pos":"verb","tag":"prt.sg3","gloss":["вести","женить"]}
     ]
   }'
 ```
 
-Ожидаемый ответ:
+Ожидаемый ответ (модель может выбрать «месяц» или «луна»):
 
 ```json
-{"sentence":"Месяц женился на солнышке.","model":"..."}
+{"sentence":"Луна солнышко вела.","model":"openai/gpt-oss-120b"}
 ```
+
+Примечание: в словаре «месяц» — это `mēniks`; фольклорное написание
+`mīniks` добавлено как алиас в `data/aliases.jsonl` и ведёт к статье
+`mēniks-2` («месяц, луна»). Написание без макрона `miniks` остаётся
+отдельным словом «кожевник».
 
 ## 4. Ограничения
 
 - Worker принимает только `POST` (и `GET` для проверки), максимум 120 токенов
   разбора и 1500 символов текста.
+- Модель по умолчанию — `openai/gpt-oss-120b` (reasoning_effort `low`).
+  `llama-3.3-70b-versatile` и `llama-3.1-8b-instant` в 2026 году переведены
+  на Enterprise-тариф и обычному ключу недоступны: Groq отвечает
+  `The model ... does not exist or you do not have access to it`.
+- Если в `GROQ_MODEL` указана другая модель, параметр `reasoning_effort`
+  не отправляется.
 - Обратный синтез на прусский (`dst: "prs"`) пока запрещён: формы должен
   выбирать словарь, а не языковая модель.
 - `ALLOWED_ORIGIN` проверяется по заголовку `Origin`; это защита от случайных

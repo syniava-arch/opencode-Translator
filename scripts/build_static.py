@@ -12,8 +12,9 @@ search, inflection lookup and glossing in the browser. The JSON is ~8.7 MB
 """
 from __future__ import annotations
 
+import hashlib
 import json
-import shutil
+import re
 import sys
 from pathlib import Path
 
@@ -50,14 +51,14 @@ def build_payload() -> dict:
             fs.append([form, i])
         entries.append([e.id, e.headword, e.pos, e.gender, e.paradigm,
                         e.desc, e.derived_from,
-                        {k: v for k, v in e.translations.items()}, fs])
+                        {k: v for k, v in e.translations.items()}, fs, e.aliases])
 
     meta = d.stats()
     meta["source"] = "wirdeins.twanksta.org (mirror strfry/wirdeins, 2026-11-22)"
     return {"meta": meta, "tags": tags, "entries": entries}
 
 
-def render_html() -> str:
+def render_html(meta: dict, version: str) -> str:
     html = (HERE / "web" / "index.html").read_text(encoding="utf-8")
     if DOWNLOAD_BLOCK not in html:
         raise SystemExit("index.html: download block not found — update build_static.py")
@@ -66,8 +67,34 @@ def render_html() -> str:
     if marker not in html:
         raise SystemExit("index.html: inline script marker not found")
     # app.js must run before the UI script, because it replaces window.fetch
-    html = html.replace(marker, '<script src="app.js"></script>\n' + marker, 1)
+    html = html.replace(marker, f'<script src="app.js?v={version}"></script>\n' + marker, 1)
+    # pre-render the real counts, so they are correct even before /api/stats answers
+    html = re.sub(
+        r'(<span id="hdr-counts">).*?(</span>)',
+        lambda m: m.group(1) + counts_line(meta) + m.group(2),
+        html,
+        count=1,
+    )
     return html
+
+
+def plural_ru(n: int, one: str, few: str, many: str) -> str:
+    n = abs(n) % 100
+    if 11 <= n <= 19:
+        return many
+    n %= 10
+    if n == 1:
+        return one
+    if 2 <= n <= 4:
+        return few
+    return many
+
+
+def counts_line(meta: dict) -> str:
+    n = lambda v: f"{v:,}".replace(",", " ")
+    entries, forms = meta["entries"], meta["forms"]
+    return (f'{n(entries)} {plural_ru(entries, "статья", "статьи", "статей")} · '
+            f'{n(forms)} {plural_ru(forms, "словоформа", "словоформы", "словоформ")}')
 
 
 def main() -> int:
@@ -87,13 +114,29 @@ def main() -> int:
     with out.open("w", encoding="utf-8") as fh:
         json.dump(payload, fh, ensure_ascii=False, separators=(",", ":"))
 
-    (site / "index.html").write_text(render_html(), encoding="utf-8")
-    shutil.copy2(HERE / "web" / "localapi.js", site / "app.js")
+    # cache-busting: GitHub Pages caches every file for 10 minutes, so a plain
+    # data/dictionary.json can stay stale after a deploy. The hash changes with
+    # the data or the client code, which forces browsers and the CDN to fetch
+    # the new copy at once.
+    version = hashlib.sha256(
+        out.read_bytes() + (HERE / "web" / "localapi.js").read_bytes()
+    ).hexdigest()[:10]
+
+    app_js = (HERE / "web" / "localapi.js").read_text(encoding="utf-8")
+    app_js = app_js.replace(
+        'const DATA_URL = "data/dictionary.json";',
+        f'const DATA_URL = "data/dictionary.json?v={version}";',
+        1,
+    )
+    (site / "app.js").write_text(app_js, encoding="utf-8")
+
+    (site / "index.html").write_text(render_html(payload["meta"], version), encoding="utf-8")
     (site / ".nojekyll").write_text("", encoding="utf-8")
 
     size = out.stat().st_size
     print(f"out:     {site}")
     print(f"data:    {out}  ({size/1e6:.2f} MB, gzip ~1.8 MB)")
+    print(f"version: {version}")
     print(f"tags:    {len(payload['tags'])}")
     print(f"entries: {len(payload['entries'])}")
     print("every file < 25 MiB:", size < 25 * 1024 * 1024)

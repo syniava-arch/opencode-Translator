@@ -123,6 +123,7 @@ class Entry:
     derived_from: str
     translations: dict[str, list[str]] = field(default_factory=dict)
     forms: list[tuple[str, str]] = field(default_factory=list)  # (form, tag)
+    aliases: list[str] = field(default_factory=list)
 
     def tr(self, lang: str) -> list[str]:
         return self.translations.get(lang, [])
@@ -149,13 +150,21 @@ class Dictionary:
             self.entries[row["entry_id"]].translations.setdefault(row["lang"], []).append(row["text"])
         for row in con.execute("SELECT entry_id, form, tag FROM forms"):
             self.entries[row["entry_id"]].forms.append((row["form"], row["tag"]))
+        try:
+            for row in con.execute("SELECT entry_id, alias FROM aliases"):
+                self.entries[row["entry_id"]].aliases.append(row["alias"])
+        except sqlite3.OperationalError:
+            pass  # старые сборки без таблицы aliases
         con.close()
 
         self.by_head: dict[str, list[int]] = {}
         self.by_form: dict[str, list[tuple[int, str, str]]] = {}
+        self.by_alias: dict[str, list[tuple[int, str]]] = {}
         self.by_trans: dict[str, dict[str, list[tuple[int, str]]]] = {l: {} for l in LANGS}
         for e in self.entries.values():
             self.by_head.setdefault(e.norm, []).append(e.id)
+            for alias in e.aliases:
+                self.by_alias.setdefault(alias.casefold(), []).append((e.id, alias))
             for form, tag in e.forms:
                 self.by_form.setdefault(fold(form), []).append((e.id, form, tag))
             for lang, texts in e.translations.items():
@@ -190,6 +199,9 @@ class Dictionary:
                 match.score = score
                 best[eid] = match
 
+        # 0. exact spelling variant (folk spelling; diacritics kept)
+        for eid, alias in self.by_alias.get(query.strip().casefold(), ()):
+            add(eid, 1100, Match("alias", alias))
         # 1. exact headword
         head_hits = self.by_head.get(q, ())
         for eid in head_hits:
@@ -449,31 +461,40 @@ class Dictionary:
 
     def _gloss_token(self, word: str, dst: str, limit: int = 3) -> list[dict]:
         q = fold(word)
-        hits: list[tuple[int, str, str]] = []  # (eid, kind, detail)
-        seen: set[int] = set()
+        hits: list[list] = []  # [eid, kind, tag, tags]
+        index: dict[int, int] = {}
 
         def push(eid: int, kind: str, tag: str) -> None:
-            if eid not in seen:
-                seen.add(eid)
-                hits.append((eid, kind, tag))
+            if eid in index:
+                item = hits[index[eid]]
+                if tag and tag not in item[3]:
+                    item[3].append(tag)
+                return
+            index[eid] = len(hits)
+            hits.append([eid, kind, tag, [tag] if tag else []])
 
-        for eid in self.by_head.get(q, ()):
-            push(eid, "headword", "")
-        pron_head = any(self.entries[eid].pos == "pron" for eid in self.by_head.get(q, ()))
-        for eid, form, tag in self.by_form.get(q, ()):
-            if pron_head and self.entries[eid].pos == "pron":
-                continue
-            push(eid, "form", tag)
+        for eid, alias in self.by_alias.get(word.strip().casefold(), ()):
+            push(eid, "alias", "")
+        if not hits:
+            for eid in self.by_head.get(q, ()):
+                push(eid, "headword", "")
+            pron_head = any(self.entries[eid].pos == "pron" for eid in self.by_head.get(q, ()))
+            for eid, form, tag in self.by_form.get(q, ()):
+                if pron_head and self.entries[eid].pos == "pron":
+                    continue
+                push(eid, "form", tag)
         if not hits:
             for key in self._prefix_keys(self._head_keys, q, limit):
                 for eid in self.by_head[key]:
                     push(eid, "headword", "")
         out = []
-        for eid, kind, tag in hits[:limit]:
+        for eid, kind, tag, tags in hits[:limit]:
             e = self.entries[eid]
             out.append({
                 "headword": e.headword, "id": e.id, "kind": kind, "tag": tag,
+                "tags": tags,
                 "tag_label": self.tag_label(tag),
+                "tags_label": " / ".join(self.tag_label(t) for t in tags if t),
                 "pos": e.pos, "pos_ru": e.pos_ru, "gender": e.gender,
                 "translation": e.tr(dst), "all_translations": e.translations,
             })
@@ -508,6 +529,7 @@ class Dictionary:
             "translations": entry.translations,
             "desc": entry.desc,
             "derived_from": entry.derived_from,
+            "aliases": entry.aliases,
             "forms_count": len(entry.forms),
             "match": None if match is None else {
                 "kind": match.kind, "text": match.text, "tag": match.tag,

@@ -109,12 +109,13 @@
     const entries = payload.entries.map(a => ({
       id: a[0], h: a[1], hn: fold(a[1]), pos: a[2] || "", gender: a[3] || "",
       par: a[4] || "", desc: a[5] || "", derived: a[6] || "", t: a[7] || {},
-      forms: a[8].map(([f, ti]) => [f, tags[ti] || ""]),
+      forms: a[8].map(([f, ti]) => [f, tags[ti] || ""]), al: a[9] || [],
     }));
 
     const byId = new Map();
     const headMap = new Map();
     const formMap = new Map();
+    const aliasMap = new Map();
     const transMap = {};     // lang -> Map(norm -> [[entry, text]])
     const transKeys = {};
     for (const l of LANGS) { transMap[l] = new Map(); transKeys[l] = []; }
@@ -123,6 +124,11 @@
       byId.set(e.id, e);
       if (!headMap.has(e.hn)) headMap.set(e.hn, []);
       headMap.get(e.hn).push(e);
+      for (const alias of e.al) {
+        const k = String(alias).toLowerCase();
+        if (!aliasMap.has(k)) aliasMap.set(k, []);
+        aliasMap.get(k).push([e, alias]);
+      }
       for (const [form, tag] of e.forms) {
         const k = fold(form);
         if (!formMap.has(k)) formMap.set(k, []);
@@ -143,7 +149,7 @@
     for (const l of LANGS) transKeys[l] = [...transMap[l].keys()].sort();
 
     DB = { meta: payload.meta, entries, byId, headMap, headKeys, formMap, formKeys,
-           transMap, transKeys };
+           aliasMap, transMap, transKeys };
     return DB;
   }
 
@@ -177,6 +183,8 @@
     if (!LANGSET.has(lang)) lang = "ru";
     const best = new Map();
 
+    for (const [e, alias] of DB.aliasMap.get(String(query).trim().toLowerCase()) || [])
+      add(best, e, 1100, "alias", alias);
     const headHits = DB.headMap.get(q) || [];
     for (const e of headHits) add(best, e, 1000, "headword", e.h);
     const pronHead = headHits.some(e => e.pos === "pron");
@@ -241,6 +249,15 @@
     if (!LANGSET.has(lang)) lang = "ru";
     for (const key of prefixKeys(DB.headKeys, q, limit * 3)) {
       for (const e of DB.headMap.get(key) || []) {
+        if (seen.has(e.id)) continue;
+        seen.add(e.id);
+        out.push({ word: e.h, translation: (e.t[lang] || []).slice(0, 2).join(" · "), pos: e.pos });
+      }
+    }
+    const raw = String(prefix).trim().toLowerCase();
+    for (const [key, hits] of DB.aliasMap) {
+      if (!key.startsWith(raw)) continue;
+      for (const [e] of hits) {
         if (seen.has(e.id)) continue;
         seen.add(e.id);
         out.push({ word: e.h, translation: (e.t[lang] || []).slice(0, 2).join(" · "), pos: e.pos });
@@ -375,6 +392,7 @@
       id: e.id, headword: e.h, pos: e.pos, pos_ru: POS_RU[e.pos] || e.pos || "—",
       gender: e.gender, gender_ru: GENDER_RU[e.gender] || "",
       paradigm: e.par, translations: e.t, desc: e.desc, derived_from: e.derived,
+      aliases: e.al || [],
       forms_count: e.forms.length,
       match: match ? {
         kind: match.kind, text: match.text, tag: match.tag,
@@ -387,26 +405,36 @@
 
   function glossToken(word, dst, limit = 3) {
     const q = fold(word);
-    const hits = [], seen = new Set();
+    const hits = [], index = new Map();
     const push = (e, kind, tag) => {
-      if (seen.has(e.id)) return;
-      seen.add(e.id);
-      hits.push([e, kind, tag]);
+      if (index.has(e.id)) {
+        const item = hits[index.get(e.id)];
+        if (tag && !item[3].includes(tag)) item[3].push(tag);
+        return;
+      }
+      index.set(e.id, hits.length);
+      hits.push([e, kind, tag, tag ? [tag] : []]);
     };
     const headHits = DB.headMap.get(q) || [];
-    for (const e of headHits) push(e, "headword", "");
-    const pronHead = headHits.some(e => e.pos === "pron");
-    for (const [e, , tag] of DB.formMap.get(q) || []) {
-      if (pronHead && e.pos === "pron") continue;
-      push(e, "form", tag);
+    for (const [e, alias] of DB.aliasMap.get(String(word).trim().toLowerCase()) || [])
+      push(e, "alias", "");
+    if (!hits.length) {
+      for (const e of headHits) push(e, "headword", "");
+      const pronHead = headHits.some(e => e.pos === "pron");
+      for (const [e, , tag] of DB.formMap.get(q) || []) {
+        if (pronHead && e.pos === "pron") continue;
+        push(e, "form", tag);
+      }
     }
     if (!hits.length) {
       for (const key of prefixKeys(DB.headKeys, q, limit)) {
         for (const e of DB.headMap.get(key) || []) push(e, "headword", "");
       }
     }
-    return hits.slice(0, limit).map(([e, kind, tag]) => ({
-      headword: e.h, id: e.id, kind, tag, tag_label: tagLabel(tag),
+    return hits.slice(0, limit).map(([e, kind, tag, tags]) => ({
+      headword: e.h, id: e.id, kind, tag, tags,
+      tag_label: tagLabel(tag),
+      tags_label: tags.map(tagLabel).filter(Boolean).join(" / "),
       pos: e.pos, pos_ru: POS_RU[e.pos] || e.pos || "", gender: e.gender,
       translation: e.t[dst] || [], all_translations: e.t,
     }));
@@ -415,8 +443,12 @@
   const TOKEN_RE = /\p{L}+(?:['’\-]\p{L}+)*/gu;
 
   function gloss(text, src = "prs", dst = "ru") {
-    if (!LANGSET.has(dst)) dst = "ru";
     if (src !== "prs" && !LANGSET.has(src)) src = "prs";
+    if (src === "prs") {
+      if (!LANGSET.has(dst)) dst = "ru";
+    } else {
+      dst = "prs";
+    }
     const out = [];
     let pos = 0;
     if (src === "prs") {

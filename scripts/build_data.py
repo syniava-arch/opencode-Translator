@@ -84,6 +84,35 @@ def load_extras(path: Path, entries: list[dict]) -> list[dict]:
     return extras
 
 
+def load_aliases(path: Path, entries: list[dict]) -> int:
+    """Attach spelling variants (folk spellings) to existing entries.
+
+    Aliases are matched by exact spelling (case-insensitive, diacritics kept),
+    so ``mīniks`` reaches ``mēniks`` without hijacking ``miniks`` «кожевник».
+    """
+    if not path.exists():
+        return 0
+    by_id = {e["id"]: e for e in entries if "id" in e}
+    used: dict[str, dict] = {}
+    added = 0
+    for row in load(path):
+        alias = str(row.get("alias", "")).strip()
+        target = by_id.get(row.get("target", ""))
+        if not alias or target is None:
+            print(f"alias skipped (unknown target): {row.get('alias')} -> {row.get('target')}")
+            continue
+        key = alias.casefold()
+        if key in used and used[key] is not target:
+            print(f"alias skipped (duplicate): {alias}")
+            continue
+        used[key] = target
+        target.setdefault("aliases", [])
+        if alias not in target["aliases"]:
+            target["aliases"].append(alias)
+            added += 1
+    return added
+
+
 def resolve_xrefs(entries: list[dict]) -> None:
     by_head: dict[str, list[dict]] = defaultdict(list)
     for e in entries:
@@ -116,6 +145,7 @@ def build(entries_path: Path, out_dir: Path) -> None:
     entries = load(entries_path)
     extras = load_extras(entries_path.parent / "extra_entries.jsonl", entries)
     entries.extend(extras)
+    n_aliases = load_aliases(entries_path.parent / "aliases.jsonl", entries)
     resolve_xrefs(entries)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -124,6 +154,7 @@ def build(entries_path: Path, out_dir: Path) -> None:
         e["eid"] = i
         e["head_norm"] = fold(e["headword"])
         e["desc_clean"] = clean_desc(e.get("desc", ""))
+        e.setdefault("aliases", [])
         e.pop("desc", None)
         if "pos" not in e:
             e["pos"] = "phrase" if " " in e["headword"] else ""
@@ -193,10 +224,15 @@ def build(entries_path: Path, out_dir: Path) -> None:
             form_norm TEXT NOT NULL,
             tag TEXT NOT NULL DEFAULT ''
         );
+        CREATE TABLE aliases (
+            entry_id INTEGER NOT NULL REFERENCES entries(id),
+            alias TEXT NOT NULL
+        );
         CREATE INDEX idx_entries_norm ON entries(head_norm);
         CREATE INDEX idx_trans_norm ON translations(lang, text_norm);
         CREATE INDEX idx_forms_norm ON forms(form_norm);
         CREATE INDEX idx_forms_entry ON forms(entry_id);
+        CREATE INDEX idx_aliases_entry ON aliases(entry_id);
     """)
     con.executemany(
         "INSERT INTO entries VALUES (?,?,?,?,?,?,?,?)",
@@ -213,6 +249,10 @@ def build(entries_path: Path, out_dir: Path) -> None:
         "INSERT INTO forms VALUES (?,?,?,?)",
         [(e["eid"], f["form"], f["norm"], f.get("tag", "")) for e in entries for f in e["forms"]],
     )
+    con.executemany(
+        "INSERT INTO aliases VALUES (?,?)",
+        [(e["eid"], a) for e in entries for a in e.get("aliases", [])],
+    )
     con.commit()
     con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     con.execute("PRAGMA journal_mode=DELETE")
@@ -223,6 +263,7 @@ def build(entries_path: Path, out_dir: Path) -> None:
     n_with_ru = sum(1 for e in entries if e["translations"].get("ru"))
     print(f"entries:             {len(entries)}")
     print(f"extras:              {len(extras)}")
+    print(f"aliases:             {n_aliases}")
     print(f"unique headwords:    {len({e['headword'] for e in entries})}")
     print(f"entry form records:  {n_forms}")
     print(f"unique word forms:   {n_unique_forms}")
