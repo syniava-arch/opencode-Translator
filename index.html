@@ -299,7 +299,7 @@
   </footer>
 </div>
 
-<script src="app.js?v=53448939d0"></script>
+<script src="app.js?v=711d4995cf"></script>
 <script>
 const LANGS = {ru:"Русский", en:"English", de:"Deutsch", lt:"Lietuvių", lv:"Latviešu", pl:"Polski"};
 const state = {lang:"ru", q:"", results:[], active:-1, sug:[]};
@@ -424,6 +424,8 @@ function renderResults(q){
       matchHtml = `<div class="match">форма <b>${esc(match.text)}</b>${match.tag_label?` — ${esc(match.tag_label)}`:""}</div>`;
     } else if (match && match.kind === "translation") {
       matchHtml = `<div class="match">совпадение по переводу: «${esc(match.text)}» (${esc(match.lang)})</div>`;
+    } else if (match && match.kind === "alias") {
+      matchHtml = `<div class="match">вариант написания <b>${esc(match.text)}</b></div>`;
     }
     return `<article class="card" data-id="${e.id}">
       <div class="card-head">
@@ -433,6 +435,7 @@ function renderResults(q){
           ${e.gender_ru?`<span class="badge">${esc(e.gender_ru)}</span>`:""}
           ${e.paradigm?`<span class="badge">парадигма ${esc(e.paradigm)}</span>`:""}
           ${e.derived_from?`<span class="badge">форма от ${esc(e.derived_from)}</span>`:""}
+          ${(e.aliases||[]).length?`<span class="badge">вариант: ${e.aliases.map(esc).join(", ")}</span>`:""}
         </div>
       </div>
       ${main.length?`<div class="tr-main"><span class="arrow">→</span>${main.map(trLine).join(" · ")}</div>`:""}
