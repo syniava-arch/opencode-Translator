@@ -54,7 +54,8 @@ def build_payload() -> dict:
                         {k: v for k, v in e.translations.items()}, fs, e.aliases])
 
     meta = d.stats()
-    meta["source"] = "wirdeins.twanksta.org (mirror strfry/wirdeins, 2026-11-22)"
+    meta["source"] = ("wirdeins.twanksta.org (mirror strfry/wirdeins, 2026-11-22); "
+                      "имена: emnes.twanksta.org (Rantawa.org, 2026-11-30)")
     return {"meta": meta, "tags": tags, "entries": entries}
 
 

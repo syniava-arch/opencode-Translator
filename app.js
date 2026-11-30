@@ -8,7 +8,7 @@
 (() => {
   "use strict";
 
-  const DATA_URL = "data/dictionary.json?v=711d4995cf";
+  const DATA_URL = "data/dictionary.json?v=9a735d6ef1";
   const LANGS = ["ru", "en", "de", "lt", "lv", "pl"];
   const LANGSET = new Set(LANGS);
 
@@ -16,8 +16,10 @@
     noun: "существительное", verb: "глагол", adj: "прилагательное",
     adv: "наречие", prep: "предлог", num: "числительное",
     intj: "междометие", sconj: "союз", cconj: "союз", part: "частица",
-    pron: "местоимение", postp: "послелог", phrase: "выражение", "": "—",
+    pron: "местоимение", postp: "послелог", phrase: "выражение",
+    name: "имя", surname: "фамилия", "": "—",
   };
+  const NAME_POS = new Set(["name", "surname"]);
   const GENDER_RU = { masc: "муж.", fem: "жен.", neut: "ср.", msc: "муж.", neu: "ср." };
   const CASE_RU = { nom: "Именительный", gen: "Родительный", dat: "Дательный", acc: "Винительный" };
   const TENSE_RU = { prs: "Настоящее", prt: "Прошедшее", subj: "Сослагательное" };
@@ -186,11 +188,14 @@
     for (const [e, alias] of DB.aliasMap.get(String(query).trim().toLowerCase()) || [])
       add(best, e, 1100, "alias", alias);
     const headHits = DB.headMap.get(q) || [];
-    for (const e of headHits) add(best, e, 1000, "headword", e.h);
+    const capitalized = /^\p{Lu}/u.test(String(query).trim());
+    const caseBonus = e => (capitalized === NAME_POS.has(e.pos) ? 150 : 0);
+    for (const e of headHits)
+      add(best, e, 1000 + caseBonus(e), "headword", e.h);
     const pronHead = headHits.some(e => e.pos === "pron");
     for (const [e, form, tag] of DB.formMap.get(q) || []) {
       if (pronHead && e.pos === "pron") continue;
-      add(best, e, 900, "form", form, tag);
+      add(best, e, 900 + caseBonus(e), "form", form, tag);
     }
     for (const [e, text] of DB.transMap[lang].get(q) || [])
       add(best, e, 800, "translation", text, "", lang);
@@ -403,6 +408,16 @@
     return payload;
   }
 
+  function preferCaseHomonyms(word, entries) {
+    if (!entries.length) return entries;
+    const names = entries.filter(e => NAME_POS.has(e.pos));
+    const commons = entries.filter(e => !NAME_POS.has(e.pos));
+    const capitalized = /^\p{Lu}/u.test(String(word));
+    if (capitalized && names.length) return names;
+    if (!capitalized && commons.length) return commons;
+    return entries;
+  }
+
   function glossToken(word, dst, limit = 3) {
     const q = fold(word);
     const hits = [], index = new Map();
@@ -416,12 +431,19 @@
       hits.push([e, kind, tag, tag ? [tag] : []]);
     };
     const headHits = DB.headMap.get(q) || [];
+    const formHits = DB.formMap.get(q) || [];
     for (const [e, alias] of DB.aliasMap.get(String(word).trim().toLowerCase()) || [])
       push(e, "alias", "");
     if (!hits.length) {
-      for (const e of headHits) push(e, "headword", "");
-      const pronHead = headHits.some(e => e.pos === "pron");
-      for (const [e, , tag] of DB.formMap.get(q) || []) {
+      const candidates = [...new Map(
+        [...headHits, ...formHits.map(h => h[0])].map(e => [e.id, e])).values()];
+      const allowed = new Set(preferCaseHomonyms(word, candidates).map(e => e.id));
+      for (const e of headHits) {
+        if (allowed.has(e.id)) push(e, "headword", "");
+      }
+      const pronHead = headHits.some(e => allowed.has(e.id) && e.pos === "pron");
+      for (const [e, , tag] of formHits) {
+        if (!allowed.has(e.id)) continue;
         if (pronHead && e.pos === "pron") continue;
         push(e, "form", tag);
       }

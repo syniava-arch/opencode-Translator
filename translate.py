@@ -44,8 +44,12 @@ POS_RU = {
     "pron": "местоимение",
     "postp": "послелог",
     "phrase": "выражение",
+    "name": "имя",
+    "surname": "фамилия",
     "": "—",
 }
+
+NAME_POS = {"name", "surname"}
 
 GENDER_RU = {"masc": "муж.", "fem": "жен.", "neut": "ср.",
              "msc": "муж.", "neu": "ср."}
@@ -202,17 +206,25 @@ class Dictionary:
         # 0. exact spelling variant (folk spelling; diacritics kept)
         for eid, alias in self.by_alias.get(query.strip().casefold(), ()):
             add(eid, 1100, Match("alias", alias))
-        # 1. exact headword
-        head_hits = self.by_head.get(q, ())
+        # 1. exact headword.  A capitalised token that matches both a proper
+        #    name and a common word is read as the name (Mānts, not mānta).
+        head_hits = list(self.by_head.get(q, ()))
+        capitalized = bool(query.strip()[:1].isupper())
+
+        def case_bonus(eid: int) -> int:
+            is_name = self.entries[eid].pos in NAME_POS
+            return 150 if (capitalized == is_name) else 0
+
         for eid in head_hits:
-            add(eid, 1000, Match("headword", self.entries[eid].headword))
+            add(eid, 1000 + case_bonus(eid),
+                Match("headword", self.entries[eid].headword))
         # 2. exact inflected form (pronoun paradigms duplicate each other:
         #    "as" is listed both as its own entry and as a form of "mes", skip that)
         pron_head = any(self.entries[eid].pos == "pron" for eid in head_hits)
         for eid, form, tag in self.by_form.get(q, ()):
             if pron_head and self.entries[eid].pos == "pron":
                 continue
-            add(eid, 900, Match("form", form, tag))
+            add(eid, 900 + case_bonus(eid), Match("form", form, tag))
         # 3. exact translation in the selected language (other languages only as
         #    a fallback when the selected one yields too little)
         for eid, text in self.by_trans.get(lang, {}).get(q, ()):
@@ -459,6 +471,23 @@ class Dictionary:
                         "translations": e.translations, "id": e.id})
         return {"direction": src + "→prs", "query": word, "results": out}
 
+    def _prefer_case_homonyms(self, word: str, eids: list[int]) -> list[int]:
+        """Pick names for capitalised tokens and common words for lower-case.
+
+        Prussian capitalises nouns, but the dictionary's common-word headwords
+        are lower-case.  For a token like ``Mānts`` the personal-name entry must
+        win over a homonymous common word; for ``mānts`` the common entry wins.
+        """
+        if not eids:
+            return eids
+        names = [eid for eid in eids if self.entries[eid].pos in NAME_POS]
+        commons = [eid for eid in eids if self.entries[eid].pos not in NAME_POS]
+        if word[:1].isupper() and names:
+            return names
+        if not word[:1].isupper() and commons:
+            return commons
+        return eids
+
     def _gloss_token(self, word: str, dst: str, limit: int = 3) -> list[dict]:
         q = fold(word)
         hits: list[list] = []  # [eid, kind, tag, tags]
@@ -476,10 +505,19 @@ class Dictionary:
         for eid, alias in self.by_alias.get(word.strip().casefold(), ()):
             push(eid, "alias", "")
         if not hits:
-            for eid in self.by_head.get(q, ()):
-                push(eid, "headword", "")
-            pron_head = any(self.entries[eid].pos == "pron" for eid in self.by_head.get(q, ()))
-            for eid, form, tag in self.by_form.get(q, ()):
+            head_hits = list(self.by_head.get(q, ()))
+            form_hits = list(self.by_form.get(q, ()))
+            candidates = list(dict.fromkeys(
+                [eid for eid in head_hits] + [eid for eid, _, _ in form_hits]))
+            allowed = set(self._prefer_case_homonyms(word, candidates))
+            for eid in head_hits:
+                if eid in allowed:
+                    push(eid, "headword", "")
+            pron_head = any(self.entries[eid].pos == "pron"
+                            for eid in head_hits if eid in allowed)
+            for eid, form, tag in form_hits:
+                if eid not in allowed:
+                    continue
                 if pron_head and self.entries[eid].pos == "pron":
                     continue
                 push(eid, "form", tag)
@@ -551,6 +589,7 @@ class Dictionary:
             "translations": sum(len(t) for e in self.entries.values() for t in e.translations.values()),
             "with_ru": sum(1 for e in self.entries.values() if e.tr("ru")),
             "with_en": sum(1 for e in self.entries.values() if e.tr("en")),
+            "names": sum(1 for e in self.entries.values() if e.pos in NAME_POS),
         }
 
 

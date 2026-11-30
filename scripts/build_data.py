@@ -2,6 +2,9 @@
 """Build the translator dataset from the parsed NVH mirror.
 
 Inputs : data/entries.jsonl (see parse_nvh.py)
+         data/extra_entries.jsonl (hand-written additions)
+         data/names.jsonl (attested personal names, see parse_emnes.py)
+         data/aliases.jsonl (spelling variants)
 Outputs: data/words.csv, data/forms.csv, data/dictionary.sqlite
 
 Cross-reference entries (headwords that only exist as a form of another word,
@@ -38,6 +41,8 @@ POS_RU = {
     "part": "частица",
     "pron": "мест.",
     "postp": "посл.",
+    "name": "имя",
+    "surname": "фамилия",
 }
 
 
@@ -82,6 +87,110 @@ def load_extras(path: Path, entries: list[dict]) -> list[dict]:
         existing.add(key)
         extras.append(e)
     return extras
+
+
+RU_TRANSLIT = {
+    "a": "а", "ā": "а", "b": "б", "c": "ц", "č": "ч", "d": "д",
+    "e": "е", "ē": "е", "f": "ф", "g": "г", "h": "х", "i": "и",
+    "ī": "и", "j": "й", "k": "к", "l": "л", "m": "м", "n": "н",
+    "o": "о", "ō": "о", "p": "п", "r": "р", "s": "с", "š": "ш",
+    "t": "т", "u": "у", "ū": "у", "v": "в", "w": "в", "y": "и",
+    "ȳ": "и", "z": "з", "ž": "ж",
+}
+
+
+def translit_ru(text: str) -> str:
+    """A conservative Prussian→Russian transliteration for name glosses."""
+    s = text
+    # Initial ja/je/ji/jo/ju, as in Jāns, Jurgis, Jōhans.
+    m = re.match(r"^J([aāeēiīoōuū])", s)
+    if m:
+        s = {"a": "Я", "ā": "Я", "e": "Е", "ē": "Е", "i": "И", "ī": "И",
+             "o": "Ё", "ō": "Ё", "u": "Ю", "ū": "Ю"}[m.group(1)] + s[2:]
+    for src, dst in (("sch", "ш"), ("Sch", "Ш"), ("ch", "х"), ("Ch", "Х"),
+                     ("qu", "кв"), ("Qu", "Кв"), ("x", "кс"), ("X", "Кс")):
+        s = s.replace(src, dst)
+    for src, dst in (("ai", "ай"), ("ei", "ей"), ("au", "ау")):
+        s = s.replace(src, dst)
+    out = []
+    for ch in s:
+        low = ch.lower()
+        ru = RU_TRANSLIT.get(low, ch)
+        if ch.isupper() and ru != ch:
+            ru = ru.upper()
+        out.append(ru)
+    return "".join(out)
+
+
+def name_desc(row: dict) -> str:
+    gender = "мужское" if row.get("gender") == "masc" else "женское"
+    parts = [f"прусское {gender} личное имя"]
+    if row.get("main"):
+        parts.append("основная форма")
+    else:
+        variants = row.get("variant_of") or []
+        if len(variants) == 1:
+            parts.append(f"вариант имени {variants[0]}")
+        elif variants:
+            parts.append("вариант имён " + ", ".join(variants))
+        else:
+            parts.append("засвидетельствованная форма")
+    stems = [s for s in (row.get("stems") or [])
+             if s.rstrip().endswith(("-", "–", "—"))]
+    if stems:
+        parts.append("основа: " + ", ".join(stems))
+    parts.append("источник: emnes.twanksta.org")
+    if row.get("headword") == "Mānts":
+        parts.append("также фамилия; не переводить как mānta «сокровище»")
+    elif row.get("headword") == "Gērks":
+        parts.append("варианты: Ērks, Herkus, Gerkus")
+    return "; ".join(parts)
+
+
+def load_names(path: Path, entries: list[dict]) -> list[dict]:
+    """Add attested personal names from data/names.jsonl.
+
+    Names are a separate part of speech (``name``), so they can coexist with
+    homonymous common words: ``Mānts`` (name/surname) and ``mānta`` (treasure)
+    are different entries.  The glossing code prefers the name entry when the
+    token is capitalised and the common entry when it is lower-case.
+    """
+    existing = {(e["headword"], e.get("pos", ""), e.get("gender", "")) for e in entries}
+    out = []
+    for source in (path, path.with_name("extra_names.jsonl")):
+        if not source.exists():
+            continue
+        for row in load(source):
+            head = str(row.get("headword", "")).strip()
+            if not head:
+                continue
+            pos = row.get("pos", "name")
+            gender = row.get("gender", "")
+            if (head, pos, gender) in existing:
+                print(f"name skipped (already present): {head}")
+                continue
+            translations = row.get("translations") or {
+                "ru": [translit_ru(head)],
+                "en": [head],
+                "de": [head],
+                "lt": [head],
+                "lv": [head],
+                "pl": [head],
+            }
+            entry = {
+                "headword": head,
+                "id": row.get("id") or f"name-{gender}-{head}",
+                "pos": pos,
+                "gender": gender,
+                "paradigm": "",
+                "desc": row.get("desc") or name_desc(row),
+                "translations": translations,
+                "forms": row.get("forms") or [{"form": head, "tag": "sg.nom"}],
+                "aliases": row.get("aliases") or [],
+            }
+            existing.add((head, pos, gender))
+            out.append(entry)
+    return out
 
 
 def load_aliases(path: Path, entries: list[dict]) -> int:
@@ -145,6 +254,8 @@ def build(entries_path: Path, out_dir: Path) -> None:
     entries = load(entries_path)
     extras = load_extras(entries_path.parent / "extra_entries.jsonl", entries)
     entries.extend(extras)
+    names = load_names(entries_path.parent / "names.jsonl", entries)
+    entries.extend(names)
     n_aliases = load_aliases(entries_path.parent / "aliases.jsonl", entries)
     resolve_xrefs(entries)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -263,6 +374,7 @@ def build(entries_path: Path, out_dir: Path) -> None:
     n_with_ru = sum(1 for e in entries if e["translations"].get("ru"))
     print(f"entries:             {len(entries)}")
     print(f"extras:              {len(extras)}")
+    print(f"names:               {len(names)}")
     print(f"aliases:             {n_aliases}")
     print(f"unique headwords:    {len({e['headword'] for e in entries})}")
     print(f"entry form records:  {n_forms}")

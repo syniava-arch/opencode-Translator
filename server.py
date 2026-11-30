@@ -126,8 +126,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"tokens": []})
         if src not in ("prs", *LANGS):
             src = "prs"
-        if dst not in LANGS:
-            dst = "ru"
+        if src == "prs":
+            if dst not in LANGS:
+                dst = "ru"
+        else:
+            dst = "prs"
         self._json(DICT.gloss(text[:2000], src, dst))
 
     def api_random(self) -> None:
