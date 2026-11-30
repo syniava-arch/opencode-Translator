@@ -579,8 +579,9 @@ function rewriteTokens(d, dst){
       for (const t of (a.tags?.length ? a.tags : (a.tag ? [a.tag] : []))) {
         if (!tags.includes(t)) tags.push(t);
       }
-      for (const g of (a.all_translations?.[dst] || a.translation || [])) {
-        if (!gloss.includes(g)) gloss.push(g);
+      for (const g of (a.all_translations?.[dst] || a.translation || []).slice(0, 1)) {
+        const clean = String(g).replace(/\s*\([^)]*\)/g, "").trim();
+        if (clean && !gloss.includes(clean)) gloss.push(clean);
       }
     }
     tokens.push({
@@ -588,7 +589,7 @@ function rewriteTokens(d, dst){
       lemma,
       pos,
       tag: tags.join(" / "),
-      gloss: gloss.slice(0, 6),
+      gloss: gloss.slice(0, 4),
     });
   }
   return tokens;
