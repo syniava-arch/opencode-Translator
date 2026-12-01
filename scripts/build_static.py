@@ -2,7 +2,7 @@
 """Build a fully static, client-side version of the dictionary in site/.
 
 The site has no server-side code: it loads one compact JSON file and does
-search, inflection lookup and glossing in the browser. The JSON is ~8.7 MB
+search, inflection lookup and glossing in the browser. The JSON is ~9.5 MB
 (~1.8 MB gzipped), so it fits GitHub Pages (1 GB site) and Cloudflare Pages
 (25 MiB per file) with plenty of room.
 
