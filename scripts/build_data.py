@@ -89,6 +89,34 @@ def load_extras(path: Path, entries: list[dict]) -> list[dict]:
     return extras
 
 
+def apply_corrections(entries: list[dict], path: Path) -> int:
+    """Apply small hand-written fixes to existing entries.
+
+    Corrections are matched by headword (and optionally POS) and override only
+    the listed fields, so a fresh parse of the upstream dump keeps the fixes.
+    Format: {"headword": "pass", "pos": "noun", "translations": {"ru": [...]}}.
+    """
+    if not path.exists():
+        return 0
+    applied = 0
+    for fix in load(path):
+        for e in entries:
+            if e["headword"] != fix["headword"]:
+                continue
+            if "pos" in fix and e.get("pos", "") != fix["pos"]:
+                continue
+            for field, value in fix.items():
+                if field in ("headword", "pos"):
+                    continue
+                if field == "translations":
+                    for lang, items in value.items():
+                        e.setdefault("translations", {})[lang] = list(items)
+                else:
+                    e[field] = value
+            applied += 1
+    return applied
+
+
 RU_TRANSLIT = {
     "a": "а", "ā": "а", "b": "б", "c": "ц", "č": "ч", "d": "д",
     "e": "е", "ē": "е", "f": "ф", "g": "г", "h": "х", "i": "и",
@@ -257,6 +285,7 @@ def build(entries_path: Path, out_dir: Path) -> None:
     names = load_names(entries_path.parent / "names.jsonl", entries)
     entries.extend(names)
     n_aliases = load_aliases(entries_path.parent / "aliases.jsonl", entries)
+    n_corrections = apply_corrections(entries, entries_path.parent / "corrections.jsonl")
     resolve_xrefs(entries)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -376,6 +405,7 @@ def build(entries_path: Path, out_dir: Path) -> None:
     print(f"extras:              {len(extras)}")
     print(f"names:               {len(names)}")
     print(f"aliases:             {n_aliases}")
+    print(f"corrections:         {n_corrections}")
     print(f"unique headwords:    {len({e['headword'] for e in entries})}")
     print(f"entry form records:  {n_forms}")
     print(f"unique word forms:   {n_unique_forms}")

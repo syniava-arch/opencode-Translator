@@ -299,7 +299,7 @@
   </footer>
 </div>
 
-<script src="app.js?v=9a735d6ef1"></script>
+<script src="app.js?v=48b51baf73"></script>
 <script>
 const LANGS = {ru:"Русский", en:"English", de:"Deutsch", lt:"Lietuvių", lv:"Latviešu", pl:"Polski"};
 const state = {lang:"ru", q:"", results:[], active:-1, sug:[]};
@@ -550,9 +550,9 @@ function renderGloss(d, src, dst){
   }).join("");
   if (!items.length) list.innerHTML = `<div class="gloss-item">Слова не найдены. Проверьте написание или диакритику.</div>`;
   if (src === "prs" && items.length) {
-    const tokens = rewriteTokens(d, dst);
-    if (tokens.length) {
-      rewriteState = {text: d.text || $("#text").value.trim(), dst, tokens};
+    const groups = rewriteGroups(d, dst);
+    if (groups.length) {
+      rewriteState = {text: d.text || $("#text").value.trim(), dst, groups};
       $("#rewrite-lang").textContent = "Предложение · " + (LANGS[dst] || dst);
       $("#rewrite-actions").classList.remove("hidden");
     }
@@ -561,38 +561,484 @@ function renderGloss(d, src, dst){
 
 /* ── sentence draft: Cloudflare Worker → Groq ───────────────────────────── */
 const REWRITE_URL = "https://translator.prussian-rewrite.workers.dev";
-const REWRITE_TIMEOUT = 45000;
-const REWRITE_CACHE = "prs.rewrite.cache.v1";
+const REWRITE_TIMEOUT = 90000;
+const REWRITE_CACHE = "prs.rewrite.cache.v2";
 const REWRITE_CACHE_MAX = 80;
 let rewriteState = null;
 
-function rewriteTokens(d, dst){
-  const tokens = [];
-  for (const tok of d.tokens || []) {
-    if (tok.space) continue;
-    const analyses = tok.analysis || [];
-    const gloss = [], tags = [];
-    let lemma = "", pos = "";
-    for (const a of analyses.slice(0, 3)) {
-      if (!lemma && a.headword) lemma = a.headword;
-      if (!pos && a.pos) pos = a.pos;
-      for (const t of (a.tags?.length ? a.tags : (a.tag ? [a.tag] : []))) {
-        if (!tags.includes(t)) tags.push(t);
+const REWRITE_NAME_POS = new Set(["name", "surname"]);
+const RU_MONTHS_GEN = {
+  "январь": "января", "февраль": "февраля", "март": "марта",
+  "апрель": "апреля", "май": "мая", "июнь": "июня",
+  "июль": "июля", "август": "августа", "сентябрь": "сентября",
+  "октябрь": "октября", "ноябрь": "ноября", "декабрь": "декабря",
+};
+
+function cleanGloss(g){
+  return String(g || "").replace(/\s*\([^)]*\)/g, "").trim();
+}
+
+function analysisTags(a){
+  return a?.tags?.length ? a.tags : (a?.tag ? [a.tag] : []);
+}
+
+function analysisCase(a){
+  for (const t of analysisTags(a)) {
+    const m = /^(?:sg|pl)\.(nom|gen|dat|acc|loc|voc)$/.exec(t);
+    if (m) return m[1];
+  }
+  return "";
+}
+
+function ruGlosses(a){
+  return (a?.all_translations?.ru || a?.translation || []).map(cleanGloss).filter(Boolean);
+}
+
+const RU_GEN_OVERRIDES = {
+  "паспорт": "паспорта", "год": "года", "день": "дня", "человек": "человека",
+  "имя": "имени", "время": "времени", "ночь": "ночи", "мать": "матери",
+  "отец": "отца", "ребёнок": "ребёнка", "сердце": "сердца", "путь": "пути",
+};
+
+function ruGenitive(word){
+  const w = String(word || "");
+  if (!w) return w;
+  if (RU_GEN_OVERRIDES[w.toLowerCase()]) return RU_GEN_OVERRIDES[w.toLowerCase()];
+  if (/[а]$/u.test(w)) return w.slice(0, -1) + (/[гкхжчшщ]/u.test(w.slice(-2, -1)) ? "и" : "ы");
+  if (/[я]$/u.test(w)) return w.slice(0, -1) + "и";
+  if (/[о]$/u.test(w)) return w.slice(0, -1) + "а";
+  if (/[е]$/u.test(w)) return w.slice(0, -1) + (/[жчшщц]/u.test(w.slice(-2, -1)) ? "а" : "я");
+  if (/[бвгджзклмнпрстфхцчшщ]$/u.test(w)) return w + "а";
+  return w;
+}
+
+function analysisGloss(a, dst, c = ""){
+  const arr = a?.all_translations?.[dst] || a?.translation || [];
+  let s = cleanGloss(arr[0] || "");
+  if (dst === "ru") {
+    s = s.replace(/^пасс+порт$/i, "паспорт");
+    if (c === "gen" && a?.pos === "noun") s = ruGenitive(s);
+  }
+  return s;
+}
+
+function isMonthAnalysis(a){
+  return ruGlosses(a).some(g => Object.prototype.hasOwnProperty.call(RU_MONTHS_GEN, g.toLowerCase()));
+}
+
+function isYearAnalysis(a){
+  return /^mettan$/i.test(a?.headword || "");
+}
+
+function isDayAnalysis(a){
+  return /^dēinā$/i.test(a?.headword || "");
+}
+
+function isDemonstrative(a){
+  return a?.headword === "šis" || ruGlosses(a).some(g => /^этот/i.test(g));
+}
+
+function nextWordItem(items, idx){
+  for (let j = idx + 1; j < items.length; j++) {
+    if (items[j].kind === "word") return items[j];
+  }
+  return null;
+}
+
+function prevWordItem(items, idx){
+  for (let j = idx - 1; j >= 0; j--) {
+    if (items[j].kind === "word") return items[j];
+  }
+  return null;
+}
+
+function prevNounBefore(items, idx){
+  for (let j = idx - 1; j >= 0; j--) {
+    const it = items[j];
+    if (it.kind !== "word") continue;
+    if ((it.analysis || []).some(a => REWRITE_NAME_POS.has(a.pos))) continue;
+    if ((it.analysis || []).some(a => a.pos === "noun")) return it;
+    return null;
+  }
+  return null;
+}
+
+function nextNounAfterNames(items, idx){
+  for (let j = idx + 1; j < items.length; j++) {
+    const it = items[j];
+    if (it.kind !== "word") continue;
+    if ((it.analysis || []).some(a => REWRITE_NAME_POS.has(a.pos))) continue;
+    if ((it.analysis || []).some(a => a.pos === "noun")) return it;
+    return null;
+  }
+  return null;
+}
+
+function nextNounWithCase(items, idx, cases){
+  for (let j = idx + 1; j < items.length && j <= idx + 6; j++) {
+    const it = items[j];
+    if (it.kind !== "word") continue;
+    for (const a of it.analysis || []) {
+      if (a.pos === "noun" && cases.includes(analysisCase(a))) return a;
+    }
+  }
+  return null;
+}
+
+function nextWordHasCase(items, idx, cases){
+  const it = nextWordItem(items, idx);
+  if (!it) return false;
+  return (it.analysis || []).some(a => cases.includes(analysisCase(a)));
+}
+
+/* A word form can carry several case tags (passan = pl.gen and sg.acc).
+   The nearest syntax decides which one is meant. */
+function preferredCase(items, idx, a){
+  const cases = [];
+  for (const t of analysisTags(a)) {
+    const m = /^(?:sg|pl)\.(nom|gen|dat|acc|loc|voc)$/.exec(t);
+    if (m && !cases.includes(m[1])) cases.push(m[1]);
+  }
+  if (!cases.length) return "";
+  const head = a?.headword || "";
+  const prev = prevWordItem(items, idx);
+  const prevAnalyses = prev?.analysis || [];
+  const prevHeads = prevAnalyses.map(x => x.headword || "");
+  const prevIsVerb = prevAnalyses.some(x => x.pos === "verb");
+  const prevIsName = prevAnalyses.some(x => REWRITE_NAME_POS.has(x.pos));
+  if (head === "pass") {
+    if (prevHeads.includes("pāusan") && cases.includes("gen")) return "gen";
+    if ((prevIsVerb || prevIsName) && cases.includes("acc")) return "acc";
+  }
+  if (head === "šis") {
+    const next = nextWordItem(items, idx);
+    const nextIsCopula = (next?.analysis || []).some(x => x.headword === "ast" || x.headword === "būtwei");
+    if (nextIsCopula && cases.includes("nom")) return "nom";
+  }
+  if (prevIsVerb && cases.includes("acc")) return "acc";
+  if (head === "kits") {
+    if (prevHeads.includes("delli") && cases.includes("acc")) return "acc";
+  }
+  if (head === "mettan" && cases.includes("acc")) {
+    if (prevHeads.some(h => ["ēn", "šis", "en", "šin"].includes(h))) return "acc";
+  }
+  return cases[0];
+}
+
+function displayTags(a, c){
+  const tags = analysisTags(a);
+  if (!c) return tags;
+  const hit = tags.filter(t => new RegExp(`(?:^|\\.)${c}$`).test(t));
+  return hit.length ? hit : tags;
+}
+
+/* Pick one sense per token using the nearest grammar context.  The dictionary
+   deliberately keeps every homonym, but the sentence engine needs a single
+   reading: e.g. Pāljas 5d. is March, be before a list is «и», pa before
+   legēndans is «по», and pāusans after passas is «страница». */
+function pickRewriteAnalysis(item, items, idx, text){
+  const analyses = item.analysis || [];
+  if (!analyses.length) return null;
+  const after = text.slice(item.end, item.end + 24);
+  const lower = item.text.toLowerCase();
+  const dateAfter = /^\s*\d{1,2}\s*d\.?/i.test(after);
+  let best = analyses[0], bestScore = -Infinity;
+  for (let k = 0; k < analyses.length; k++) {
+    const a = analyses[k], pos = a.pos || "", head = a.headword || "";
+    const gl = ruGlosses(a), c = analysisCase(a);
+    let score = k === 0 ? 0.5 : 0;
+    if (analysisTags(a).length && head.toLowerCase() !== lower) score += 0.3;
+    if (REWRITE_NAME_POS.has(pos)) score += /^\p{Lu}/u.test(item.text) ? 80 : -60;
+    if (isMonthAnalysis(a) && dateAfter) score += 200;
+    if (gl.some(g => /^голуб/i.test(g)) && dateAfter) score -= 100;
+    if (lower === "be") {
+      const nextGen = nextWordHasCase(items, idx, ["gen"]);
+      if (pos === "cconj") score += nextGen ? 0 : 80;
+      if (pos === "prep") score += nextGen ? 60 : -80;
+    }
+    if (lower === "pa") {
+      const head = nextNounWithCase(items, idx, ["acc", "dat", "loc"]);
+      const h = head?.headword || "";
+      if (h === "legēnda") {
+        if (gl.some(g => /^по/.test(g))) score += 120;
+        if (gl.some(g => /^под/.test(g))) score -= 80;
+        if (gl.some(g => /^после/.test(g))) score -= 40;
       }
-      for (const g of (a.all_translations?.[dst] || a.translation || []).slice(0, 1)) {
-        const clean = String(g).replace(/\s*\([^)]*\)/g, "").trim();
-        if (clean && !gloss.includes(clean)) gloss.push(clean);
+      if (head && analysisCase(head) === "dat" && gl.some(g => /^под/.test(g))) score += 40;
+      if (head && analysisCase(head) === "acc" && gl.some(g => /^по/.test(g))) score += 20;
+    }
+    if (lower === "šin") {
+      const next = nextWordItem(items, idx);
+      const nextPred = next && (next.analysis || []).some(x => x.pos === "noun" || x.pos === "verb");
+      if (nextPred) {
+        if (gl.some(g => /^этот/.test(g))) score += 80;
+        if (gl.some(g => /^себя/.test(g))) score -= 80;
       }
     }
-    tokens.push({
-      token: tok.token,
-      lemma,
-      pos,
-      tag: tags.join(" / "),
-      gloss: gloss.slice(0, 4),
-    });
+    if (head === "pāusan") {
+      const prev = prevWordItem(items, idx);
+      const prevPass = prev && (prev.analysis || []).some(x => x.headword === "pass");
+      if (prevPass) {
+        if (c === "acc" && gl.some(g => /^страниц/.test(g))) score += 80;
+        if (gl.some(g => /^сторон/.test(g))) score -= 60;
+      }
+    }
+    if (head === "aulaūwuns") {
+      const prev = prevWordItem(items, idx);
+      if (prev && (prev.analysis || []).some(x => REWRITE_NAME_POS.has(x.pos) || x.pos === "noun")) {
+        if (pos === "verb") score += 60;
+        if (pos === "adj") score -= 50;
+      }
+    }
+    if (lower === "kittans" && head === "kits") score += 120;
+    if (lower === "turrimai" && head === "turītun") score += 120;
+    if (head === "papeisātan" && idx === 0) score += 20;
+    if (score > bestScore) { bestScore = score; best = a; }
   }
-  return tokens;
+  return best;
+}
+
+function rawRewriteItems(d){
+  const items = [];
+  let offset = 0;
+  for (const tok of d.tokens || []) {
+    const text = tok.token || "";
+    if (tok.space) {
+      for (const m of text.matchAll(/\d+/g)) {
+        items.push({kind: "num", text: m[0], start: offset + m.index,
+                    end: offset + m.index + m[0].length});
+      }
+    } else {
+      items.push({kind: "word", text, start: offset, end: offset + text.length,
+                  analysis: tok.analysis || []});
+    }
+    offset += text.length;
+  }
+  return items;
+}
+
+function rewriteSentenceRanges(text){
+  const ranges = [];
+  let start = 0;
+  for (const m of text.matchAll(/[.!?]+(?=\s|$)/g)) {
+    // d. and m. are abbreviations, not sentence ends: «Pāljas 5d. ast …».
+    if (m[0][0] === ".") {
+      const prev = text[m.index - 1] || "";
+      const prev2 = text[m.index - 2] || "";
+      if (/[A-Za-zĀ-ž]/u.test(prev) && (m.index < 2 || /[\s\d]/u.test(prev2))) continue;
+    }
+    const end = m.index + m[0].length;
+    if (end > start) ranges.push([start, end]);
+    start = end;
+    while (start < text.length && /\s/.test(text[start])) start++;
+  }
+  if (start < text.length) ranges.push([start, text.length]);
+  return ranges;
+}
+
+function rewritePhraseToken(token, lemma, pos, tag, gloss, caseName = ""){
+  return {token, lemma, pos, tag, gloss: [gloss], _case: caseName, _pos: pos};
+}
+
+function rewriteNormalToken(item, a, dst, note = "", caseName = ""){
+  const c = caseName || analysisCase(a);
+  const tags = displayTags(a, c);
+  const tag = [tags.join(", "), note].filter(Boolean).join("; ");
+  return {
+    token: item.text,
+    lemma: a?.headword || item.text,
+    pos: a?.pos || "",
+    tag,
+    gloss: [analysisGloss(a, dst, c)].filter(Boolean),
+    _case: c,
+    _pos: a?.pos || "",
+  };
+}
+
+function reorderRussian(tokens){
+  const isGenModifier = t => t._case === "gen" && (t._pos === "noun" || t._pos === "adj");
+  const isName = t => REWRITE_NAME_POS.has(t._pos);
+  const isHead = t => t._pos === "noun" && (t._case === "acc" || t._case === "nom");
+  const out = [];
+  for (const t of tokens) {
+    if (isHead(t)) {
+      let j = out.length;
+      while (j > 0 && (isGenModifier(out[j - 1]) || isName(out[j - 1]))) j--;
+      if (j < out.length) { out.splice(j, 0, t); continue; }
+    }
+    out.push(t);
+  }
+  return out;
+}
+
+function buildSentenceRewriteTokens(items, sentenceText, dst){
+  for (let i = 0; i < items.length; i++) {
+    if (items[i].kind === "word") {
+      items[i]._best = pickRewriteAnalysis(items[i], items, i, sentenceText);
+    }
+  }
+  const out = [];
+  let i = 0;
+  while (i < items.length) {
+    const it = items[i];
+    const a = it._best;
+
+    // Pāljas 5d., 2023 → 5 марта 2023 года
+    if (dst === "ru" && it.kind === "word" && isMonthAnalysis(a)) {
+      let j = i + 1, day = null, year = null;
+      if (items[j]?.kind === "num") { day = items[j].text; j++; }
+      if (items[j]?.kind === "word" && isDayAnalysis(items[j]._best || items[j].analysis?.[0])) j++;
+      if (items[j]?.kind === "num") { year = items[j].text; j++; }
+      if (day) {
+        const month = ruGlosses(a)[0].toLowerCase();
+        const monthGen = RU_MONTHS_GEN[month] || month;
+        out.push(rewritePhraseToken(
+          `${it.text} ${day}${items[i + 2]?.text === "d" ? "d." : ""}, ${year || ""}`.trim(),
+          "date", "date", "дата",
+          `${day} ${monthGen}${year ? ` ${year} года` : ""}`));
+        i = j;
+        continue;
+      }
+    }
+
+    // en 1273 mettan → в 1273 году
+    if (dst === "ru" && it.kind === "word" && it.text.toLowerCase() === "en"
+        && items[i + 1]?.kind === "num" && isYearAnalysis(items[i + 2]?._best)) {
+      out.push(rewritePhraseToken(
+        `${it.text} ${items[i + 1].text} ${items[i + 2].text}`,
+        "date", "date", "год", `в ${items[i + 1].text} году`));
+      i += 3;
+      continue;
+    }
+
+    // Šin mettan (2023 m.) → в этом 2023 году
+    if (dst === "ru" && it.kind === "word" && isDemonstrative(a)
+        && isYearAnalysis(items[i + 1]?._best)) {
+      let j = i + 2, year = null;
+      if (items[j]?.kind === "num") {
+        year = items[j].text;
+        j++;
+        if (items[j]?.kind === "word" && /^m$/i.test(items[j].text)) j++;
+      }
+      out.push(rewritePhraseToken(
+        `${it.text} ${items[i + 1].text}${year ? ` (${year} m.)` : ""}`,
+        "date", "date", "год",
+        year ? `в этом ${year} году` : "в этом году"));
+      i = j;
+      continue;
+    }
+
+    // Teutōtiskas ōrdenas → Тевтонского ордена
+    if (dst === "ru" && it.kind === "word" && a?.headword === "teutōtisks"
+        && items[i + 1]?._best?.headword === "ōrdens") {
+      out.push(rewritePhraseToken(
+        `${it.text} ${items[i + 1].text}`,
+        "teutōtisks ōrdens", "noun", "sg.gen; Тевтонского ордена",
+        "Тевтонского ордена", "gen"));
+      i += 2;
+      continue;
+    }
+
+    // 750 mettans → 750 лет
+    if (dst === "ru" && it.kind === "num" && isYearAnalysis(items[i + 1]?._best)) {
+      const n = parseInt(it.text, 10);
+      const plural = /mettans/i.test(items[i + 1].text);
+      let form = "год";
+      if (plural) {
+        const n100 = n % 100, n10 = n % 10;
+        if (n100 >= 11 && n100 <= 14) form = "лет";
+        else if (n10 === 1) form = "год";
+        else if (n10 >= 2 && n10 <= 4) form = "года";
+        else form = "лет";
+      }
+      out.push(rewritePhraseToken(
+        `${it.text} ${items[i + 1].text}`,
+        "num", "num", "год", `${it.text} ${form}`));
+      i += 2;
+      continue;
+    }
+
+    if (it.kind === "num") {
+      out.push({token: it.text, lemma: it.text, pos: "num", tag: "",
+                gloss: [it.text], _case: "", _pos: "num"});
+      i++;
+      continue;
+    }
+
+    if (it.kind === "word") {
+      let note = "";
+      const c = preferredCase(items, i, a);
+      if (a?.headword === "papeisātan" && i === 0) note = "заголовок: написано";
+      else if (a?.headword === "skaitātun" && items[i + 1]?._best?.headword === "tālis")
+        note = "повеление: читайте";
+      else if (it.text.toLowerCase() === "be")
+        note = a?.pos === "cconj" ? "союз «и»" : "предлог «без»";
+      else if (a?.headword === "legēnda" && out.at(-1)?.gloss?.[0] === "по")
+        note = "по + дат. → по легендам";
+      else if (a?.headword === "pāusan") note = "страница — главное слово";
+      else if (a?.headword === "pass" && c === "acc")
+        note = "паспорт — главное слово";
+      else if (a?.headword === "pass" && c === "gen")
+        note = "паспорт — определение";
+      else if (a?.headword === "kits") {
+        const prev = prevWordItem(items, i);
+        if ((prev?.analysis || []).some(x => x.headword === "delli"))
+          note = "после «несколько» → других";
+      }
+      else if (REWRITE_NAME_POS.has(a?.pos)) {
+        const owner = prevNounBefore(items, i) || nextNounAfterNames(items, i);
+        note = owner
+          ? "имя; не переводить; родительный падеж (чей?)"
+          : "имя; не переводить";
+      }
+      else if (it.text.toLowerCase() === "ast"
+               && /^jāu$/i.test(nextWordItem(items, i)?.text || ""))
+        note = "связка; в русском опускается";
+      const t = rewriteNormalToken(it, a, dst, note, c);
+      if (a?.headword === "papeisātan" && i === 0) t.gloss = ["написано"];
+      if (dst === "ru" && a?.headword === "šis" && c === "nom") {
+        const next = nextWordItem(items, i);
+        if ((next?.analysis || []).some(x => x.headword === "ast" || x.headword === "būtwei")) {
+          t.gloss = ["это"];
+          t.tag = [t.tag, "указательное: это"].filter(Boolean).join("; ");
+        }
+      }
+      if (dst === "ru" && a?.headword === "kits") {
+        const prev = prevWordItem(items, i);
+        if ((prev?.analysis || []).some(x => x.headword === "delli")) {
+          t.gloss = ["других"];
+        }
+      }
+      if (dst === "ru" && a?.headword === "pāusan") {
+        const prev = prevWordItem(items, i);
+        const prev2 = prev ? prevWordItem(items, items.indexOf(prev)) : null;
+        if ((prev?.analysis || []).some(x => x.headword === "kits")
+            && (prev2?.analysis || []).some(x => x.headword === "delli")
+            && !t.tag.includes("после «несколько»")) {
+          t.tag = [t.tag, "после «несколько» → страниц"].filter(Boolean).join("; ");
+        }
+      }
+      out.push(t);
+      i++;
+    }
+  }
+  return (dst === "ru" ? reorderRussian(out) : out)
+    .map(t => ({token: t.token, lemma: t.lemma, pos: t.pos, tag: t.tag, gloss: t.gloss}));
+}
+
+function rewriteGroups(d, dst){
+  const text = d.text || "";
+  const raw = rawRewriteItems(d);
+  const groups = [];
+  for (const [start, end] of rewriteSentenceRanges(text)) {
+    const sentenceText = text.slice(start, end).trim();
+    if (!sentenceText) continue;
+    const items = raw.filter(it => it.start >= start && it.end <= end);
+    if (!items.length) continue;
+    const tokens = buildSentenceRewriteTokens(items, text.slice(start, end), dst);
+    if (tokens.length) groups.push({text: sentenceText, tokens});
+  }
+  return groups;
 }
 
 function resetRewrite(){
@@ -648,12 +1094,18 @@ function showRewrite(item, fromCache){
   $("#rewrite-note").textContent = parts.join(" ");
 }
 
+function finishSentence(s){
+  const t = String(s || "").trim();
+  if (!t) return "";
+  return /[.!?…]+$/.test(t) ? t : t + ".";
+}
+
 $("#rewrite-go").onclick = async () => {
   if (!rewriteState) return;
   const myState = rewriteState;
-  const {text, dst, tokens} = myState;
+  const {text, dst, groups} = myState;
   const btn = $("#rewrite-go"), status = $("#rewrite-status"), box = $("#rewrite");
-  const key = hashKey(text + "\u0000" + dst + "\u0000" + JSON.stringify(tokens));
+  const key = hashKey(text + "\u0000" + dst + "\u0000" + JSON.stringify(groups.map(g => g.tokens)));
   const cached = readRewriteCache()[key];
   if (cached && cached.sentence) { showRewrite(cached, true); return; }
 
@@ -664,22 +1116,31 @@ $("#rewrite-go").onclick = async () => {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), REWRITE_TIMEOUT);
   try {
-    const r = await fetch(REWRITE_URL, {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({text, dst, tokens}),
-      signal: ctl.signal,
-    });
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
-    if (!data.sentence) throw new Error("пустой ответ");
+    const sentences = [];
+    let model = "";
+    for (let i = 0; i < groups.length; i++) {
+      if (rewriteState !== myState) return;
+      const g = groups[i];
+      if (groups.length > 1) status.textContent = `Предложение ${i + 1} из ${groups.length}…`;
+      const r = await fetch(REWRITE_URL, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({text: g.text, dst, tokens: g.tokens}),
+        signal: ctl.signal,
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+      if (!data.sentence) throw new Error("пустой ответ");
+      sentences.push(finishSentence(data.sentence));
+      if (!model && data.model) model = data.model;
+    }
     if (rewriteState !== myState) return;
-    const item = {sentence: data.sentence, model: data.model || "", ts: Date.now()};
+    const item = {sentence: sentences.join(" "), model, ts: Date.now()};
     writeRewriteCache(key, item);
     showRewrite(item, false);
   } catch (e) {
     if (rewriteState !== myState) return;
-    const msg = e.name === "AbortError" ? "сервер не ответил за 45 секунд" : rewriteErrorText(String(e.message || e));
+    const msg = e.name === "AbortError" ? "сервер не ответил за 90 секунд" : rewriteErrorText(String(e.message || e));
     box.classList.remove("hidden");
     $("#rewrite-lang").textContent = "Предложение · " + (LANGS[dst] || dst);
     $("#rewrite-out").innerHTML = `<span class="rewrite-err">Не удалось собрать: ${esc(msg)}</span>`;
@@ -688,6 +1149,7 @@ $("#rewrite-go").onclick = async () => {
     clearTimeout(timer);
     btn.disabled = false;
     btn.textContent = "Собрать предложение";
+    status.textContent = "";
   }
 };
 
