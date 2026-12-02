@@ -165,7 +165,11 @@ def get_snapshot() -> dict:
             )
         if prev_e.get("sha256") != emnes_hash:
             reasons.append(f"emnes: index.js изменился ({emnes_hash[:12]})")
-        if prev_w.get("local_sha256") and prev_w["local_sha256"] != local_nvh_hash:
+        if (
+            local_nvh_hash
+            and prev_w.get("local_sha256")
+            and prev_w["local_sha256"] != local_nvh_hash
+        ):
             reasons.append("локальный data/full.nvh отличается от сохранённого состояния")
     if added:
         reasons.append(f"emnes: новых имён {len(added)}")
