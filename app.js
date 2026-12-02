@@ -8,7 +8,7 @@
 (() => {
   "use strict";
 
-  const DATA_URL = "data/dictionary.json?v=48b51baf73";
+  const DATA_URL = "data/dictionary.json?v=1b8233adfe";
   const LANGS = ["ru", "en", "de", "lt", "lv", "pl"];
   const LANGSET = new Set(LANGS);
 

@@ -1,0 +1,20 @@
+{
+  "checked_at": "2026-12-02T06:34:14+02:00",
+  "wirdeins": {
+    "repo": "strfry/wirdeins",
+    "path": "twanksta/nvh/full.nvh",
+    "commit": "55a72e7e353b64955f7612d672d17c7a1237a0a9",
+    "committed_at": "2026-12-01T06:11:42Z",
+    "message": "twanksta 2026-12-01  +0 ~2 -0 >0",
+    "local_sha256": "eb5cd55aeeeb123e789fe4d2892af4fcb442049d6eb3762a83f7d340715490a0",
+    "entries": 10862,
+    "forms": 303751
+  },
+  "emnes": {
+    "url": "https://emnes.twanksta.org/index.js",
+    "sha256": "6d32ef4e10ec25db17ac1f565a95508ee81370d6dbff3655f0bd1ebd14e70b35",
+    "names": 2288,
+    "main": 373,
+    "variants": 1915
+  }
+}
