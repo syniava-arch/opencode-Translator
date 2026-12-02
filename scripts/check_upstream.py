@@ -109,6 +109,18 @@ def local_name_keys(records: list[dict]) -> set[tuple[str, str, str]]:
     }
 
 
+def name_signature(records: list[dict]) -> list[str]:
+    """Content of the name table without the per-run ``source`` date."""
+    return sorted(
+        json.dumps(
+            {k: v for k, v in record.items() if k != "source"},
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+        for record in records
+    )
+
+
 def latest_wirdeins_commit() -> dict:
     try:
         data = json.loads(fetch(WIRDEINS_API).decode("utf-8"))
@@ -253,11 +265,13 @@ def update(snap: dict, *, force: bool = False) -> dict:
         old_names = load_jsonl(NAMES)
         new_names = load_jsonl(Path(names_tmp.name))
         # ``--force`` must not rewrite the source date on every record when the
-        # name set itself is unchanged; that produces a huge, meaningless diff.
-        if local_name_keys(old_names) != local_name_keys(new_names):
+        # name table itself is unchanged; that produces a huge, meaningless
+        # diff.  Compare everything except the per-run ``source`` field so real
+        # corrections (main/variant/stems) are still picked up.
+        if name_signature(old_names) != name_signature(new_names):
             os.replace(names_tmp.name, NAMES)
         else:
-            print("names.jsonl: состав не изменился — оставляю как есть")
+            print("names.jsonl: содержимое не изменилось — оставляю как есть")
 
         # 4. Rebuild the derived CSVs/SQLite and the browser payload.
         #    build_static.py puts the upstream commit date on the site, not the
