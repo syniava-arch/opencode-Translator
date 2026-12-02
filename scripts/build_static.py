@@ -12,8 +12,10 @@ search, inflection lookup and glossing in the browser. The JSON is ~9.5 MB
 """
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -35,6 +37,38 @@ STATIC_DOWNLOAD_BLOCK = """      <div class="dl">
       <p style="font-size:12.5px;color:var(--muted)">CSV и SQLite доступны в локальной версии проекта.</p>"""
 
 
+def source_note() -> str:
+    """Human-readable snapshot dates, kept in sync with the local data files."""
+    state: dict = {}
+    try:
+        state = json.loads((HERE / "data" / "upstream_state.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError):
+        pass
+
+    date = os.environ.get("PRUSSIAN_SNAPSHOT_DATE", "")
+    if not date:
+        date = (state.get("wirdeins") or {}).get("committed_at", "")[:10]
+    if not date:
+        nvh = HERE / "data" / "full.nvh"
+        if nvh.exists():
+            date = datetime.date.fromtimestamp(nvh.stat().st_mtime).isoformat()
+
+    names_date = ""
+    try:
+        first = json.loads(
+            (HERE / "data" / "names.jsonl").read_text(encoding="utf-8").splitlines()[0]
+        )
+        match = re.search(r"(\d{4}-\d{2}-\d{2})", first.get("source", ""))
+        names_date = match.group(1) if match else ""
+    except (FileNotFoundError, IndexError, json.JSONDecodeError):
+        pass
+
+    return (
+        f"wirdeins.twanksta.org (mirror strfry/wirdeins, {date or '—'}); "
+        f"имена: emnes.twanksta.org (Rantawa.org, {names_date or '—'})"
+    )
+
+
 def build_payload() -> dict:
     d = Dictionary()
     tags: list[str] = []
@@ -54,8 +88,7 @@ def build_payload() -> dict:
                         {k: v for k, v in e.translations.items()}, fs, e.aliases])
 
     meta = d.stats()
-    meta["source"] = ("wirdeins.twanksta.org (mirror strfry/wirdeins, 2026-11-22); "
-                      "имена: emnes.twanksta.org (Rantawa.org, 2026-11-30)")
+    meta["source"] = source_note()
     return {"meta": meta, "tags": tags, "entries": entries}
 
 

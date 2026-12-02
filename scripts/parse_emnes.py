@@ -123,8 +123,11 @@ def item_names(item: dict) -> list[tuple[str, str]]:
     return out
 
 
-def build(src: str) -> list[dict]:
+def build(src: str, snapshot_date: str = "") -> list[dict]:
     sections = extract_rows(src)
+    if not snapshot_date:
+        import datetime
+        snapshot_date = datetime.date.today().isoformat()
     groups: list[dict] = []
     current: dict | None = None
     order = 0
@@ -195,7 +198,7 @@ def build(src: str) -> list[dict]:
             "stems": stems,
             "variant_of": sorted(targets),
             "occurrences": len(occ),
-            "source": "emnes.twanksta.org (Rantawa.org), снимок 2026-11-30",
+            "source": f"emnes.twanksta.org (Rantawa.org), снимок {snapshot_date}",
             "order": min(o[3] for o in occ),
         })
 
@@ -210,10 +213,11 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--input", help="local index.js (default: download from the site)")
     ap.add_argument("--out", default=str(here / "data" / "names.jsonl"))
+    ap.add_argument("--date", default="", help="дата снимка для поля source (по умолчанию сегодня)")
     args = ap.parse_args()
 
     src = Path(args.input).read_text(encoding="utf-8") if args.input else fetch(URL)
-    records = build(src)
+    records = build(src, args.date)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", encoding="utf-8") as fh:
