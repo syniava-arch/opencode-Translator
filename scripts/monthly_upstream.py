@@ -236,6 +236,9 @@ def render_report(snap: dict, diff: dict, *, updated: bool) -> str:
 def sync_and_push(repo: Path, snap: dict) -> str | None:
     if not (repo / ".git").is_dir():
         raise RuntimeError(f"нет git-репозитория: {repo}")
+    branch = git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    if branch != "main":
+        raise RuntimeError(f"GitHub-репозиторий должен быть на ветке main, сейчас {branch}")
     dirty = git(repo, "status", "--porcelain").stdout.strip()
     if dirty:
         raise RuntimeError(
