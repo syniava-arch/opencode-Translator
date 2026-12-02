@@ -23,6 +23,7 @@ default; override it with ``PAGES_REPO`` or ``--repo``.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -64,6 +65,38 @@ DATA_FILES = (
     "upstream_state.json",
     "upstream_report.md",
 )
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def repo_is_stale(repo: Path) -> bool:
+    """True when the Pages checkout is behind the local data."""
+    local_state = cu.DATA / "upstream_state.json"
+    repo_state = repo / "data" / "upstream_state.json"
+    if not repo_state.exists() or not local_state.exists():
+        return True
+    try:
+        ours = json.loads(local_state.read_text(encoding="utf-8"))
+        theirs = json.loads(repo_state.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return True
+    if (ours.get("wirdeins", {}).get("commit")
+            != theirs.get("wirdeins", {}).get("commit")):
+        return True
+    if (ours.get("emnes", {}).get("sha256")
+            != theirs.get("emnes", {}).get("sha256")):
+        return True
+    local_entries = cu.DATA / "entries.jsonl"
+    repo_entries = repo / "data" / "entries.jsonl"
+    if local_entries.exists() and repo_entries.exists():
+        return sha256_file(local_entries) != sha256_file(repo_entries)
+    return False
 
 
 def git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
@@ -266,13 +299,22 @@ def main() -> int:
     repo = (args.repo or Path(os.environ.get("PAGES_REPO", DEFAULT_REPO))).expanduser()
     try:
         snap = cu.get_snapshot()
-        if not snap["changes"] and not args.force:
+        stale_repo = args.deploy and repo_is_stale(repo)
+        if not snap["changes"] and not args.force and not stale_repo:
             print(f"Проверка: {snap['checked_at']}")
             print("Обновлений нет.")
             return 0
 
         before = cu.load_jsonl(cu.ENTRIES)
-        result = cu.update(snap, force=args.force)
+        if snap["changes"] or args.force:
+            result = cu.update(snap, force=args.force)
+        else:
+            # The local data is current but a previous deploy did not reach
+            # GitHub Pages (dirty checkout, network failure, ...).  Rebuild and
+            # push without downloading or reparsing the upstream files again.
+            print("Локальные данные уже обновлены; выравниваю GitHub Pages.")
+            result = dict(snap)
+        result["checked_at"] = cu.now_iso()
         after = cu.load_jsonl(cu.ENTRIES)
         diff = diff_entries(before, after)
 
