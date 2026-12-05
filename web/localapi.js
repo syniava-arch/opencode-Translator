@@ -463,6 +463,16 @@
   }
 
   const TOKEN_RE = /\p{L}+(?:['’\-]\p{L}+)*/gu;
+  const MAX_PHRASE_WORDS = 6;   // longest dictionary phrase is a few words
+
+  const reverseAnalysis = (e, matched) => ({
+    headword: e.h, pos: e.pos, pos_ru: POS_RU[e.pos] || e.pos || "", gender: e.gender,
+    matched, translations: e.t, id: e.id,
+  });
+
+  const reverseResults = (text, src, limit = 8) =>
+    (DB.transMap[src].get(fold(text)) || []).slice(0, limit)
+      .map(([e, matched]) => reverseAnalysis(e, matched));
 
   function gloss(text, src = "prs", dst = "ru") {
     if (src !== "prs" && !LANGSET.has(src)) src = "prs";
@@ -481,15 +491,39 @@
         pos = m.index + t.length;
       }
     } else {
-      for (const m of text.matchAll(TOKEN_RE)) {
-        if (m.index > pos) out.push({ token: text.slice(pos, m.index), space: true });
-        const t = m[0], q = fold(t);
-        const results = (DB.transMap[src].get(q) || []).slice(0, 8).map(([e, matched]) => ({
-          headword: e.h, pos: e.pos, pos_ru: POS_RU[e.pos] || e.pos || "", gender: e.gender,
-          matched, translations: e.t, id: e.id,
-        }));
-        out.push({ token: t, space: false, analysis: results });
-        pos = m.index + t.length;
+      // Reverse direction: match the longest contiguous dictionary phrase at
+      // every position.  A phrase such as "jogurtinė grietinė" must stay one
+      // token, also when it appears inside a longer sentence.
+      const matches = [...text.matchAll(TOKEN_RE)];
+      let i = 0;
+      while (i < matches.length) {
+        let found = null;
+        for (let j = Math.min(i + MAX_PHRASE_WORDS, matches.length); j > i; j--) {
+          let contiguous = true;
+          for (let k = i; k < j - 1; k++) {
+            const end = matches[k].index + matches[k][0].length;
+            if (text.slice(end, matches[k + 1].index).trim()) { contiguous = false; break; }
+          }
+          if (!contiguous) continue;
+          const span = text.slice(matches[i].index,
+            matches[j - 1].index + matches[j - 1][0].length);
+          const results = reverseResults(span, src);
+          if (results.length) { found = { j, span, results }; break; }
+        }
+        if (found) {
+          if (matches[i].index > pos) {
+            out.push({ token: text.slice(pos, matches[i].index), space: true });
+          }
+          out.push({ token: found.span, space: false, analysis: found.results });
+          pos = matches[found.j - 1].index + matches[found.j - 1][0].length;
+          i = found.j;
+        } else {
+          const m = matches[i];
+          if (m.index > pos) out.push({ token: text.slice(pos, m.index), space: true });
+          out.push({ token: m[0], space: false, analysis: reverseResults(m[0], src, 3) });
+          pos = m.index + m[0].length;
+          i += 1;
+        }
       }
     }
     if (pos < text.length) out.push({ token: text.slice(pos), space: true });

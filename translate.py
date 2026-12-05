@@ -94,6 +94,7 @@ PERIPHRASTIC = [
 GENDERS = ("msc", "fem", "neu")
 
 TOKEN_RE = re.compile(r"[^\W\d_]+(?:['’\-][^\W\d_]+)*", re.UNICODE)
+MAX_PHRASE_WORDS = 6   # longest dictionary phrase is a few words (country names)
 
 
 def fold(text: str) -> str:
@@ -538,17 +539,65 @@ class Dictionary:
             })
         return out
 
-    def gloss(self, text: str, src: str = "prs", dst: str = "ru") -> dict:
-        tokens = TOKEN_RE.findall(text)
+    def _reverse_results(self, text: str, src: str, dst: str, limit: int = 8) -> list[dict]:
+        """Dictionary entries whose translation in ``src`` equals ``text``."""
         out = []
+        for eid, matched in self.by_trans.get(src, {}).get(fold(text), ())[:limit]:
+            e = self.entries[eid]
+            out.append({"headword": e.headword, "pos": e.pos, "pos_ru": e.pos_ru,
+                        "gender": e.gender, "matched": matched,
+                        "translations": e.translations, "id": e.id})
+        return out
+
+    def gloss(self, text: str, src: str = "prs", dst: str = "ru") -> dict:
+        out: list[dict] = []
         pos = 0
-        for token in TOKEN_RE.finditer(text):
-            if token.start() > pos:
-                out.append({"token": text[pos:token.start()], "space": True})
-            t = token.group(0)
-            out.append({"token": t, "space": False,
-                        "analysis": self.translate_word(t, src, dst, limit=3)["results"]})
-            pos = token.end()
+        if src == "prs":
+            for token in TOKEN_RE.finditer(text):
+                if token.start() > pos:
+                    out.append({"token": text[pos:token.start()], "space": True})
+                t = token.group(0)
+                out.append({"token": t, "space": False,
+                            "analysis": self._gloss_token(t, dst, limit=3)})
+                pos = token.end()
+        else:
+            # Reverse direction: a multi-word dictionary translation (phrase
+            # entry) must win over word-by-word splitting.  "jogurtinė
+            # grietinė" is one phrase, not a missing adjective plus a noun.
+            # Try the longest contiguous run at every position, so the phrase
+            # is also found inside a full sentence.
+            matches = list(TOKEN_RE.finditer(text))
+            i = 0
+            while i < len(matches):
+                found = None
+                for j in range(min(i + MAX_PHRASE_WORDS, len(matches)), i, -1):
+                    contiguous = all(
+                        not text[matches[k].end():matches[k + 1].start()].strip()
+                        for k in range(i, j - 1)
+                    )
+                    if not contiguous:
+                        continue
+                    span = text[matches[i].start():matches[j - 1].end()]
+                    results = self._reverse_results(span, src, dst, limit=8)
+                    if results:
+                        found = (j, span, results)
+                        break
+                if found:
+                    j, span, results = found
+                    if matches[i].start() > pos:
+                        out.append({"token": text[pos:matches[i].start()], "space": True})
+                    out.append({"token": span, "space": False, "analysis": results})
+                    pos = matches[j - 1].end()
+                    i = j
+                else:
+                    token = matches[i]
+                    if token.start() > pos:
+                        out.append({"token": text[pos:token.start()], "space": True})
+                    out.append({"token": token.group(0), "space": False,
+                                "analysis": self._reverse_results(
+                                    token.group(0), src, dst, limit=3)})
+                    pos = token.end()
+                    i += 1
         if pos < len(text):
             out.append({"token": text[pos:], "space": True})
         return {"text": text, "src": src, "dst": dst, "tokens": out}
