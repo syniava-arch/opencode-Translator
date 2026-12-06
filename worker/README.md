@@ -3,24 +3,71 @@
 Маленький прокси между сайтом на GitHub Pages и Groq. Ключ Groq хранится
 только в секрете Cloudflare и никогда не попадает в браузер.
 
-## 1. Создать Worker
+## Быстрый деплой через Wrangler
+
+`wrangler.toml` уже лежит рядом с `worker.js`. В нём зафиксированы имя
+`translator`, точка входа, `compatibility_date` и переменные
+`ALLOWED_ORIGIN`/`GROQ_MODEL`. Имя важно: живой адрес
+`https://translator.prussian-rewrite.workers.dev` означает, что воркер
+называется `translator`, а `prussian-rewrite` — поддомен аккаунта.
+
+```bash
+cd worker
+npx wrangler@4 login --use-keyring   # один раз, откроет браузер
+npx wrangler@4 whoami
+npx wrangler@4 deploy
+```
+
+Секрет Groq хранится отдельно и не попадает в git:
+
+```bash
+npx wrangler@4 secret put GROQ_API_KEY
+```
+
+Если `GROQ_API_KEY` уже добавлен в Dashboard, повторять не нужно: деплой
+кода секрет не удаляет. Переменные `ALLOWED_ORIGIN` и `GROQ_MODEL` заданы
+в `wrangler.toml`.
+
+Проверка:
+
+```bash
+curl -s https://translator.prussian-rewrite.workers.dev
+# {"ok":true,"service":"prussian-rewrite"}
+```
+
+Логи в реальном времени: `npx wrangler@4 tail`.
+
+Если `npx` падает с `EACCES` на `~/.npm/_cacache`, укажите отдельный кэш:
+
+```bash
+npm_config_cache="$HOME/.npm-wrangler" npx wrangler@4 deploy
+```
+
+## 1. Создать Worker вручную (если не используете Wrangler)
 
 1. dash.cloudflare.com → **Workers & Pages** → **Create** → **Worker**.
 2. На экране выбора выберите **Hello World!** (не «Upload your static file» —
    это для статических файлов, и не GitHub — он нужен для CI).
-3. Имя: `prussian-rewrite` → **Deploy**.
+3. Имя: `translator` → **Deploy**.
 4. **Edit code** → удалите шаблон и вставьте `worker/worker.js` → **Deploy**.
 
 Адрес будет вида:
 
 ```
-https://prussian-rewrite.<ваш-поддомен>.workers.dev
+https://<имя-воркера>.<поддомен-аккаунта>.workers.dev
 ```
 
-`workers.dev` — это общий домен Cloudflare; `<ваш-поддомен>` задаётся один раз
-для аккаунта. Скопируйте точный адрес из панели после деплоя.
+В текущем аккаунте это
+`https://translator.prussian-rewrite.workers.dev`: имя воркера `translator`,
+поддомен `prussian-rewrite`. Не путайте их: `--name prussian-rewrite` создаст
+второй воркер, а не обновит текущий.
 
 ## 2. Секрет и переменные
+
+При деплое через Wrangler `ALLOWED_ORIGIN` и `GROQ_MODEL` уже заданы в
+`wrangler.toml`; дублировать их в Dashboard не нужно. Секрет `GROQ_API_KEY`
+задаётся отдельно командой `npx wrangler@4 secret put GROQ_API_KEY` или
+в панели:
 
 **Settings → Variables and Secrets**:
 
@@ -50,30 +97,31 @@ Origin относится к `ALLOWED_ORIGIN`.
 Проверка POST (Origin должен совпадать с `ALLOWED_ORIGIN`):
 
 ```bash
-curl -s https://prussian-rewrite.<поддомен>.workers.dev \
+curl -s https://translator.prussian-rewrite.workers.dev \
   -H 'Origin: https://syniava-arch.github.io' \
   -H 'Content-Type: application/json' \
   -d '{
-    "text": "Mēniks saulīkan weddi",
+    "text": "Mes turrimai passan",
     "dst": "ru",
     "tokens": [
-      {"token":"Mēniks","lemma":"mēniks","pos":"noun","tag":"sg.nom","gloss":["месяц","луна"]},
-      {"token":"saulīkan","lemma":"saulīka","pos":"noun","tag":"sg.acc / pl.gen","gloss":["солнышко"]},
-      {"token":"weddi","lemma":"westun","pos":"verb","tag":"prt.sg3","gloss":["вести","женить"]}
+      {"token":"Mes","lemma":"mes","pos":"pron","tag":"","gloss":["мы"]},
+      {"token":"turrimai","lemma":"turrimai","pos":"verb","tag":"","gloss":["иметь","должным быть"]},
+      {"token":"passan","lemma":"pass","pos":"noun","tag":"мн. ч., родительный / ед. ч., винительный","gloss":["паспорт"]}
     ]
   }'
 ```
 
-Ожидаемый ответ (модель может выбрать «месяц» или «луна»):
+Ожидаемый ответ:
 
 ```json
-{"sentence":"Луна солнышко вела.","model":"openai/gpt-oss-120b"}
+{"sentence":"Мы должны иметь паспорт.","model":"openai/gpt-oss-120b"}
 ```
 
 Примечание: в словаре «месяц» — это `mēniks`; фольклорное написание
 `mīniks` добавлено как алиас в `data/aliases.jsonl` и ведёт к статье
 `mēniks-2` («месяц, луна»). Написание без макрона `miniks` остаётся
-отдельным словом «кожевник».
+отдельным словом «кожевник». Заглавный `Mēniks` может разбираться как имя
+`Меникс`, поэтому для проверки Worker лучше брать однозначную фразу.
 
 ## 4. Ограничения
 
@@ -98,9 +146,15 @@ curl -s https://prussian-rewrite.<поддомен>.workers.dev \
 
 ## 5. Обновление кода
 
-В панели: **Edit code** → вставить новую версию → **Deploy**. Или через
-`wrangler` (если установлен):
+Основной способ — из каталога `worker/`:
 
 ```bash
-npx wrangler deploy worker/worker.js --name prussian-rewrite
+cd worker
+npx wrangler@4 deploy
 ```
+
+`wrangler.toml` уже указывает на живой воркер `translator`, поэтому команда
+обновляет именно `https://translator.prussian-rewrite.workers.dev`.
+
+Резервный способ: в панели **Edit code** → вставить новую версию →
+**Deploy**.

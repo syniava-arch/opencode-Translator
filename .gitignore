@@ -8,3 +8,6 @@ data/words.csv
 data/forms.csv
 data/full.nvh
 data/wordlist.json
+.wrangler/
+node_modules/
+worker/.dev.vars

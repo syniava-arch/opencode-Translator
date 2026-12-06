@@ -327,6 +327,17 @@ python3 scripts/build_static.py --out /путь/к/репозиторию
 `GROQ_API_KEY`; в браузер и репозиторий ключ не попадает. Настройка и
 проверка описаны в `worker/README.md`.
 
+Деплой через Wrangler (из каталога `worker/`):
+
+```bash
+npx wrangler@4 login --use-keyring   # один раз
+npx wrangler@4 deploy                # обновляет живой воркер translator
+```
+
+`worker/wrangler.toml` задаёт имя `translator`, точку входа и переменные
+`ALLOWED_ORIGIN`/`GROQ_MODEL`. Секрет `GROQ_API_KEY` хранится отдельно и при
+деплое кода не удаляется.
+
 Что важно при деплое:
 
 - в **Settings → Variables and Secrets** должны быть `GROQ_API_KEY` (Secret)

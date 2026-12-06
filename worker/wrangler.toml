@@ -1,0 +1,22 @@
+# Cloudflare Worker: перевод разбора в предложение.
+#
+# URL воркера: https://translator.prussian-rewrite.workers.dev
+# По формату workers.dev это значит:
+#   имя воркера      = translator
+#   поддомен аккаунта = prussian-rewrite
+# Не меняйте name на "prussian-rewrite": Wrangler создаст второй воркер
+# по адресу prussian-rewrite.prussian-rewrite.workers.dev.
+
+name = "translator"
+main = "worker.js"
+compatibility_date = "2026-12-06"
+workers_dev = true
+preview_urls = false
+
+[vars]
+ALLOWED_ORIGIN = "https://syniava-arch.github.io,http://127.0.0.1:8765,http://localhost:8765"
+GROQ_MODEL = "openai/gpt-oss-120b"
+
+# GROQ_API_KEY сюда не пишите: это секрет.
+# Он задаётся один раз командой:
+#   npx wrangler@4 secret put GROQ_API_KEY
