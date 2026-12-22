@@ -418,8 +418,11 @@
     return entries;
   }
 
-  function glossToken(word, dst, limit = 3) {
+  const isXref = e => !!(e.derived && String(e.derived).trim());
+
+  function glossToken(word, dst, limit = 4) {
     const q = fold(word);
+    const raw = String(word).trim().toLowerCase().replace(/’/g, "'");
     const hits = [], index = new Map();
     const push = (e, kind, tag) => {
       if (index.has(e.id)) {
@@ -430,25 +433,36 @@
       index.set(e.id, hits.length);
       hits.push([e, kind, tag, tag ? [tag] : []]);
     };
-    const headHits = DB.headMap.get(q) || [];
-    const formHits = DB.formMap.get(q) || [];
-    for (const [e, alias] of DB.aliasMap.get(String(word).trim().toLowerCase()) || [])
+    for (const [e] of DB.aliasMap.get(String(word).trim().toLowerCase()) || [])
       push(e, "alias", "");
     if (!hits.length) {
-      const candidates = [...new Map(
-        [...headHits, ...formHits.map(h => h[0])].map(e => [e.id, e])).values()];
-      const allowed = new Set(preferCaseHomonyms(word, candidates).map(e => e.id));
+      const headHits = DB.headMap.get(q) || [];
+      const formHits = DB.formMap.get(q) || [];
+      let cand = [];
       for (const e of headHits) {
-        if (allowed.has(e.id)) push(e, "headword", "");
+        cand.push({ e, kind: "headword", tag: "",
+          exact: e.h.trim().toLowerCase().replace(/’/g, "'") === raw });
       }
-      const pronHead = headHits.some(e => allowed.has(e.id) && e.pos === "pron");
-      for (const [e, , tag] of formHits) {
-        if (!allowed.has(e.id)) continue;
-        if (pronHead && e.pos === "pron") continue;
-        push(e, "form", tag);
+      for (const [e, form, tag] of formHits) {
+        cand.push({ e, kind: "form", tag,
+          exact: String(form).trim().toLowerCase().replace(/’/g, "'") === raw });
+      }
+      const uniq = [...new Map(cand.map(c => [c.e.id, c.e])).values()];
+      const allowed = new Set(preferCaseHomonyms(word, uniq).map(e => e.id));
+      cand = cand.filter(c => allowed.has(c.e.id));
+      // Cross-reference entries exist for search; keep real lemmas/forms.
+      if (cand.some(c => !isXref(c.e))) cand = cand.filter(c => !isXref(c.e));
+      // Prefer exact spelling when available (avoid pūjā vs pūja).
+      if (cand.some(c => c.exact)) cand = cand.filter(c => c.exact);
+      // Tagged inflected forms before bare headword homonyms.
+      cand.sort((a, b) => (a.kind === "form" ? 0 : 1) - (b.kind === "form" ? 0 : 1));
+      const pronHead = cand.some(c => c.kind === "headword" && c.e.pos === "pron");
+      for (const c of cand) {
+        if (c.kind === "form" && pronHead && c.e.pos === "pron") continue;
+        push(c.e, c.kind, c.tag);
       }
     }
-    if (!hits.length) {
+    if (!hits.length && q.length >= 3) {
       for (const key of prefixKeys(DB.headKeys, q, limit)) {
         for (const e of DB.headMap.get(key) || []) push(e, "headword", "");
       }
@@ -475,6 +489,7 @@
       .map(([e, matched]) => reverseAnalysis(e, matched));
 
   function gloss(text, src = "prs", dst = "ru") {
+    text = String(text || "").normalize("NFC");
     if (src !== "prs" && !LANGSET.has(src)) src = "prs";
     if (src === "prs") {
       if (!LANGSET.has(dst)) dst = "ru";

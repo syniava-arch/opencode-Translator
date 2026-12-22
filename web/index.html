@@ -584,10 +584,29 @@ function analysisTags(a){
 
 function analysisCase(a){
   for (const t of analysisTags(a)) {
-    const m = /^(?:sg|pl)\.(nom|gen|dat|acc|loc|voc)$/.exec(t);
+    const m = /(?:^|\.)(?:sg|pl)\.(nom|gen|dat|acc|loc|voc)$/.exec(t);
     if (m) return m[1];
   }
   return "";
+}
+
+function hasCaseTag(a){
+  return analysisTags(a).some(t => /(?:^|\.)(?:sg|pl)\.(nom|gen|dat|acc|loc|voc)$/.test(t));
+}
+
+// True when the next word is clearly a noun (not an adjective/noun homonym
+// such as wārgan or labban).  Unknown lowercase words count when allowUnknown.
+function nextIsClearNoun(items, idx, allowUnknown = false){
+  const next = nextWordItem(items, idx);
+  if (!next) return false;
+  const an = next.analysis || [];
+  if (!an.length) {
+    return allowUnknown && /^\p{Ll}/u.test(next.text) && !/iskan$/i.test(next.text);
+  }
+  const poses = new Set(an.map(x => x.pos || ""));
+  return poses.has("noun") && !poses.has("adj") && !poses.has("verb") && !poses.has("adv")
+    && !poses.has("pron") && !poses.has("prep") && !poses.has("part")
+    && !poses.has("cconj") && !poses.has("sconj");
 }
 
 function ruGlosses(a){
@@ -620,6 +639,41 @@ function analysisGloss(a, dst, c = ""){
     if (c === "gen" && a?.pos === "noun") s = ruGenitive(s);
   }
   return s;
+}
+
+function analysisGlossList(a, dst, c = ""){
+  const arr = (a?.all_translations?.[dst] || a?.translation || []);
+  const out = [];
+  for (let i = 0; i < arr.length; i++) {
+    let s = cleanGloss(arr[i] || "");
+    if (!s) continue;
+    if (dst === "ru") {
+      s = s.replace(/^пасс+порт$/i, "паспорт");
+      if (c === "gen" && a?.pos === "noun" && i === 0) s = ruGenitive(s);
+    }
+    if (!out.includes(s)) out.push(s);
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+
+// Greetings confirmed by the channel corpus (Prūsiska Tāliwidāsna).
+// Pure greeting sentences are returned by the Worker without an LLM call.
+const REWRITE_PHRASES = {
+  "labban deinan": {headword: "Labban dēinan", ru: "добрый день", en: "good day / hello",
+    de: "guten Tag", lt: "laba diena", lv: "labdien", pl: "dzień dobry"},
+  "labban betan": {headword: "Labban bētan", ru: "добрый вечер", en: "good evening",
+    de: "guten Abend", lt: "labas vakaras", lv: "labvakar", pl: "dobry wieczór"},
+  "labban naktin": {headword: "Labban naktin", ru: "спокойной ночи", en: "good night",
+    de: "gute Nacht", lt: "labos nakties", lv: "ar labunakti", pl: "dobranoc"},
+  "kails ankstainai": {headword: "Kaīls ankstāinai", ru: "доброе утро", en: "good morning",
+    de: "guten Morgen", lt: "labas rytas", lv: "labrīt", pl: "dzień dobry"},
+  "kails wiseimans": {headword: "Kaīls wisēimans", ru: "привет всем", en: "hello everyone",
+    de: "hallo zusammen", lt: "labas visiems", lv: "sveiki visiem", pl: "cześć wszystkim"},
+};
+
+function phraseKey(s){
+  return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 }
 
 function isMonthAnalysis(a){
@@ -696,16 +750,61 @@ function nextWordHasCase(items, idx, cases){
 function preferredCase(items, idx, a){
   const cases = [];
   for (const t of analysisTags(a)) {
-    const m = /^(?:sg|pl)\.(nom|gen|dat|acc|loc|voc)$/.exec(t);
+    const m = /(?:^|\.)(?:sg|pl)\.(nom|gen|dat|acc|loc|voc)$/.exec(t);
     if (m && !cases.includes(m[1])) cases.push(m[1]);
   }
   if (!cases.length) return "";
   const head = a?.headword || "";
   const prev = prevWordItem(items, idx);
+  const next = nextWordItem(items, idx);
   const prevAnalyses = prev?.analysis || [];
   const prevHeads = prevAnalyses.map(x => x.headword || "");
+  const prevLower = (prev?.text || "").toLowerCase();
   const prevIsVerb = prevAnalyses.some(x => x.pos === "verb");
   const prevIsName = prevAnalyses.some(x => REWRITE_NAME_POS.has(x.pos));
+  const nextHeads = (next?.analysis || []).map(x => x.headword || "");
+  const prevGreeting = prevLower === "labban" || prevLower === "kaīls"
+    || prev?._best?.headword === "labs";
+  const prevBest = prev?._best;
+  const prevBestPos = prevBest?.pos || "";
+  const prevBestHead = prevBest?.headword || "";
+  const prevGl = ruGlosses(prevBest);
+  const cur = items[idx];
+  const sep = cur?.gapBefore || "";
+  const adjacent = !/[.,;:!?…—–]/.test(sep);
+  // Prepositions confirmed by the channel corpus decide the case of the next word.
+  // Do not jump over punctuation (ezze stan, ka ast → ka stays nominative).
+  if (prevLower === "stan" && adjacent && cases.includes("acc")) return "acc";
+  if ((prevLower === "pēr" || prevLower === "per") && adjacent
+      && prevBestPos === "prep" && cases.includes("acc")) return "acc";
+  if (prevLower === "pa" && adjacent) {
+    if (prevGl.some(g => /^под/i.test(g)) && cases.includes("dat")) return "dat";
+    if (cases.includes("acc")) return "acc";
+  }
+  if ((prevLower === "en" || prevLower === "ēn") && adjacent) {
+    if (prevGl.some(g => /\bloc\b/i.test(g)) && cases.includes("dat")) return "dat";
+    if (cases.includes("acc")) return "acc";
+  }
+  if ((prevLower === "ezze" || prevLower === "ezz") && adjacent) {
+    if (prevGl.some(g => /^(?:от|из)$/.test(g)) && cases.includes("dat")) return "dat";
+    if (cases.includes("acc")) return "acc";
+  }
+  if (["prei", "iz", "na", "sen", "sēn"].includes(prevLower)
+      && adjacent && cases.includes("acc")) return "acc";
+  if (prevLower === "be" && adjacent && prevBestPos === "prep" && cases.includes("gen")) return "gen";
+  if (prevLower === "wāran" && adjacent && prevBestHead === "wārs" && cases.includes("acc")) return "acc";
+  if (next?._best?.headword === "wangā" && cases.includes("gen")) return "gen";
+  // Greetings from the channel corpus: Labban dēinan / bētan / naktin,
+  // and attributive labban before a noun (labban panorāman) — accusative.
+  if (prevGreeting && cases.includes("acc")) return "acc";
+  // Adjective labban agrees with the following noun; default to acc.
+  if (head === "labs" && cases.includes("acc")) {
+    const nextIsNoun = (next?.analysis || []).some(x => x.pos === "noun");
+    const nextHasAcc = (next?.analysis || []).some(x =>
+      analysisTags(x).some(t => /(?:^|\.)(?:sg|pl)\.acc$/.test(t)));
+    if (nextIsNoun && (nextHasAcc || nextHeads.some(h => ["dēinā", "bētan", "nakts"].includes(h))))
+      return "acc";
+  }
   if (head === "pass") {
     if (prevHeads.includes("pāusan") && cases.includes("gen")) return "gen";
     if ((prevIsVerb || prevIsName) && cases.includes("acc")) return "acc";
@@ -715,10 +814,18 @@ function preferredCase(items, idx, a){
     const nextIsCopula = (next?.analysis || []).some(x => x.headword === "ast" || x.headword === "būtwei");
     if (nextIsCopula && cases.includes("nom")) return "nom";
   }
+  // Ambiguous sg.acc / pl.gen forms: after a preposition/name, or sentence-initially
+  // before the verb, the accusative reading is the default (na ... gārban, Kefīran mes ...).
+  if (prevLower === "na" && cases.includes("acc")) return "acc";
+  if (prevIsName && cases.includes("acc")) return "acc";
+  if (!prev && cases.includes("acc") && cases.includes("gen")) return "acc";
   if (prevIsVerb && cases.includes("acc")) return "acc";
   if (head === "kits") {
     if (prevHeads.includes("delli") && cases.includes("acc")) return "acc";
   }
+  // Numeral «один»: aīnan rēizan = «один раз» (accusative, not pl.gen).
+  if (head === "aīns" && next?._best?.headword === "rēizan" && cases.includes("acc"))
+    return "acc";
   if (head === "mettan" && cases.includes("acc")) {
     if (prevHeads.some(h => ["ēn", "šis", "en", "šin"].includes(h))) return "acc";
   }
@@ -742,30 +849,286 @@ function pickRewriteAnalysis(item, items, idx, text){
   const after = text.slice(item.end, item.end + 24);
   const lower = item.text.toLowerCase();
   const dateAfter = /^\s*\d{1,2}\s*d\.?/i.test(after);
+  const prev = prevWordItem(items, idx);
+  const next = nextWordItem(items, idx);
+  const prevLower = (prev?.text || "").toLowerCase();
+  const nextLower = (next?.text || "").toLowerCase();
+  const nextHeads = (next?.analysis || []).map(x => x.headword || "");
+  const prevHeads = (prev?.analysis || []).map(x => x.headword || "");
   let best = analyses[0], bestScore = -Infinity;
   for (let k = 0; k < analyses.length; k++) {
     const a = analyses[k], pos = a.pos || "", head = a.headword || "";
     const gl = ruGlosses(a), c = analysisCase(a);
     let score = k === 0 ? 0.5 : 0;
     if (analysisTags(a).length && head.toLowerCase() !== lower) score += 0.3;
+    // An exact dictionary headword (not a form of another lemma) is usually
+    // the intended reading: tūlan «много» (not debīks «большой»), mazīngi
+    // «можно», prūsiskai «по-прусски», labbai «хорошо», wissan «всё».
+    // Adverbs lose to an agreeing adjective before a clear noun
+    // (prūsiskai wirdāi, līkutan mēstan).
+    const isExactHead = a.kind === "headword" && head.toLowerCase() === lower;
+    if (isExactHead && gl.length) {
+      const nextNoun = nextIsClearNoun(items, idx, true);
+      const inflectedAgreement = analyses.some(x => x !== a
+        && (x.headword || "").toLowerCase() !== lower
+        && (x.pos === "adj" || x.pos === "pron") && hasCaseTag(x));
+      if (pos === "adv" || pos === "intj" || pos === "part") {
+        if (!(pos === "adv" && nextNoun && inflectedAgreement)) score += 60;
+      } else if (pos === "") {
+        score += 30;
+      }
+    }
     if (REWRITE_NAME_POS.has(pos)) score += /^\p{Lu}/u.test(item.text) ? 80 : -60;
     if (isMonthAnalysis(a) && dateAfter) score += 200;
     if (gl.some(g => /^голуб/i.test(g)) && dateAfter) score -= 100;
+    // Corpus-confirmed readings (Prūsiska Tāliwidāsna subtitles).
+    if (lower === "mēri") {
+      if (head === "mēritwei") score += 140;
+      else if (head === "mēritun") score -= 30;
+    }
+    if (lower === "asmai") {
+      if (head === "būtwei") score += 140;
+      else if (head === "asms") score += ["en", "na", "iz"].includes(prevLower) ? 70 : -30;
+    }
+    if (lower === "labban") {
+      const nextIsNoun = (next?.analysis || []).some(x => x.pos === "noun" || REWRITE_NAME_POS.has(x.pos));
+      const greetingNext = nextHeads.some(h => ["dēinā", "bētan", "nakts"].includes(h))
+        || ["dēinan", "bētan", "naktin"].includes(nextLower);
+      if (greetingNext || nextIsNoun) {
+        if (head === "labs" || pos === "adj") score += 160;
+        else if (pos === "adv") score -= 20;
+        else if (pos === "noun") score -= 70;
+      } else {
+        if (head === "labban" && pos === "adv") score += 120;
+        else if (head === "labs" || pos === "adj") score += 40;
+        else if (pos === "noun") score -= 40;
+      }
+    }
+    if (lower === "bētan" && (prevLower === "labban" || prevHeads.includes("labs"))) {
+      if (pos === "noun") score += 140;
+      else if (pos === "adv") score -= 80;
+    }
+    if (lower === "prūsai") {
+      if (head === "prūss" && analysisTags(a).includes("pl.nom")) score += 140;
+      else if (head === "Prūsa") score -= 40;
+    }
+    if (lower === "wisēimans") {
+      if (head === "wisāi") score += 120;
+      else if (head === "wiss") score -= 20;
+    }
+    if (lower === "kaīls") {
+      if (prevLower === "pas" || nextLower === "pas") {
+        if (pos === "adj") score += 100;
+        else if (pos === "intj") score -= 50;
+      } else {
+        if (pos === "intj") score += 120;
+        else if (pos === "adj") score -= 20;
+      }
+    }
+    if (lower === "ankstāinai") {
+      if (pos === "adv") score += 80;
+      else if (head === "ankstāina") score -= 20;
+    }
+    if (lower === "tenēi") {
+      if (head === "tāns") score += 160;
+      else if (head === "tenītwei") score -= 60;
+    }
+    if (lower === "prūsiskans") {
+      if (head === "prūsisks") score += 160;
+      else if (head === "prūsiskan") score -= 80;
+    }
+    // Language names in -iskan: adjective before a noun (prūsiskan billan),
+    // bare noun «… язык» otherwise (pagaūwa makīntun si prūsiskan).
+    if (/iskan$/.test(lower)) {
+      const nounNext = nextIsClearNoun(items, idx, true);
+      if (pos === "adj" && /isks$/i.test(head)) score += nounNext ? 140 : -20;
+      if (pos === "noun" && head.toLowerCase() === lower && ruGlosses(a).some(g => /язык/i.test(g)))
+        score += nounNext ? -40 : 140;
+    }
+    // Pronouns: tebbei/ten are singular forms of tū (not jūs «вы»),
+    // twāise = twajs «твой», māise = majs «мой», mans/nūmans = mes «мы»,
+    // all oblique forms of tāns (tennan, tennans, tenēimans, tenēisan).
+    if (lower === "tebbei" || lower === "ten") {
+      if (head === "tū") score += 140;
+      else if (head === "jūs") score -= 40;
+    }
+    if (lower === "twāise") {
+      if (head === "twajs") score += 140;
+      else if (head === "jūs") score -= 40;
+    }
+    if (lower === "māise" && head === "majs") score += 140;
+    if (lower === "mans" || lower === "nūmans") {
+      if (head === "mes") score += 140;
+      else if (head === "as") score -= 30;
+    }
+    if (/^ten/.test(lower) && lower !== "tenā" && lower !== "tenū") {
+      if (head === "tāns") score += 140;
+      else if (head === "tenā" && pos === "noun") score -= 50;
+    }
+    if (lower === "wisāi" || lower === "wissans") {
+      if (head === "wisāi" && ruGlosses(a).includes("все")) score += 140;
+      else if (head === "wiss") score -= 30;
+    }
+    if (lower === "zmānjai") {
+      if (head === "zmānjai") score += 140;
+      else if (head === "zmānis") score -= 30;
+    }
+    // per / pēr in the channel corpus is always the preposition «for»,
+    // never the particle «too» (pēr tūlan = for many things).
+    if (lower === "per" || lower === "pēr") {
+      if (pos === "prep") score += 140;
+      else if (pos === "part") score -= 40;
+    }
+    // ēst: adverb «почти» (ēst nika = almost nothing) or verb ēstun «есть»
+    // before food (ēst geītin) / after ni (ni ēst = do not eat).
+    if (lower === "ēst") {
+      const foodNext = nextIsClearNoun(items, idx, false);
+      if (foodNext || prevLower === "ni") {
+        if (head === "ēstun") score += 140;
+        else if (head === "ēst") score -= 40;
+      } else {
+        if (head === "ēst" && pos === "adv") score += 140;
+        else if (head === "ēstun") score -= 30;
+      }
+    }
+    // Corpus-confirmed homonyms: gīwan = adj «живой» (not noun «жизнь»),
+    // tappjan = noun «тепло», tikran = noun «правда» after ast,
+    // grazzu = adj «красивый» after spārtai, walns = «лучший/лучше».
+    if (lower === "gīwan") {
+      if (head === "gīws") score += 140;
+      else if (head === "gīwan") score -= 30;
+    }
+    if (lower === "tappjan") {
+      if (head === "tappjan") score += 140;
+      else if (head === "tappis") score -= 30;
+    }
+    if (lower === "tikran") {
+      if (prevLower === "ast" && head === "tikran" && pos === "noun") score += 140;
+      else if (head === "tikkars") score += 60;
+    }
+    if (lower === "grazzu") {
+      if (head === "grazzus" && pos === "adj") score += 140;
+      else if (head === "grazzu") score -= 30;
+    }
+    // sta zmānents ast spārts grazzus → «этот человек очень красивый».
+    if (lower === "grazzus") {
+      if (head === "grazzus" && pos === "adj") score += 140;
+      else if (head === "grazzu") score -= 30;
+    }
+    if (lower === "mīlan") {
+      const prevPrep = prevLower === "pēr" || prevLower === "per";
+      if (prevPrep && head === "mīlan" && pos === "noun") score += 140;
+      else if (prevPrep && head === "mīls") score -= 40;
+    }
+    if (lower === "mazīngi") {
+      if (head === "mazīngi" && pos === "adv") score += 160;
+      else if (head === "mazīngis") score -= 20;
+    }
+    if (lower === "prawerru") {
+      // Both entries mean «нужно, надо»; the adverb with the full gloss list
+      // wins over the POS-less duplicate ("Prawerru kittan kaīnan").
+      if (head === "prawerru" && pos === "adv") score += 180;
+      else if (head === "prawerru") score -= 20;
+      else if (head === "prawerrus") score -= 10;
+    }
+    if (lower === "walns" && head === "walns") score += 140;
     if (lower === "be") {
-      const nextGen = nextWordHasCase(items, idx, ["gen"]);
-      if (pos === "cconj") score += nextGen ? 0 : 80;
-      if (pos === "prep") score += nextGen ? 60 : -80;
+      // In the channel corpus be is the conjunction «и» (also in "be wissan" = «и всё»).
+      if (pos === "cconj") score += 100;
+      else if (pos === "prep") score -= 40;
+    }
+    if (lower === "ezze") {
+      // ezze + dat. = «из, от» (ezze stesmu turmu — from this tower);
+      // ezze + acc. = «о, об» (ezze stan, ezze prūsiskan).
+      const ntags = (next?.analysis || []).flatMap(x => analysisTags(x));
+      const nextDat = ntags.some(t => /\.dat$/.test(t));
+      const nextAcc = ntags.some(t => /\.acc$/.test(t));
+      const fromSense = nextDat && !nextAcc;
+      if (pos === "prep" && gl.some(g => /^(?:от|из)$/.test(g))) {
+        if (fromSense) score += 140;
+      } else if (pos === "prep" && gl.some(g => /^о(?:б)?$/.test(g))) {
+        if (!fromSense) score += 140;
+      } else if (pos === "") {
+        score -= 40;
+      }
+    }
+    // en/ēn: «в loc» with a following dative/locative form (en meddju, en Ringai,
+    // en lāuksnas wangai), otherwise «в acc» (en Wilnin, en zēimans).
+    if (lower === "en" || lower === "ēn") {
+      const ni = nextWordItem(items, idx);
+      const ntags = (ni?.analysis || []).flatMap(x => analysisTags(x));
+      const hasCase = c => ntags.some(t => new RegExp(`\\.${c}$`).test(t));
+      const nextDat = hasCase("dat"), nextAcc = hasCase("acc"), nextGen = hasCase("gen");
+      let next2Dat = false;
+      if (ni) {
+        const n2 = nextWordItem(items, items.indexOf(ni));
+        next2Dat = (n2?.analysis || []).some(x =>
+          analysisTags(x).some(t => /\.dat$/.test(t)));
+      }
+      const locative = (nextDat && !nextAcc) || (nextGen && !nextDat && !nextAcc && next2Dat);
+      if (locative) {
+        if (gl.some(g => /\bloc\b/i.test(g))) score += 140;
+        else if (gl.some(g => /\bacc\b/i.test(g))) score -= 40;
+      } else if (nextAcc && !nextDat) {
+        if (gl.some(g => /\bacc\b/i.test(g))) score += 140;
+        else if (gl.some(g => /\bloc\b/i.test(g))) score -= 40;
+      }
+    }
+    // Numerals: aīns/aīnan = «один» (not adv «единственно» / noun «единица»).
+    if (lower === "aīns") {
+      if (head === "aīns" && pos === "adj") score += 140;
+      else if (head === "aīns" && pos === "adv") score -= 40;
+    }
+    if (lower === "aīnan" || lower === "ainan") {
+      if (head === "aīns" && pos === "adj") score += 140;
+      else if (head === "aīnan" && pos === "noun") score -= 40;
+    }
+    // Corpus-confirmed contexts: pa stan wāran gērban (old legend),
+    // pa stan pintin (that path, not sponge), en lāuksnas wangai (end of a star).
+    if (lower === "wāran") {
+      if (prevLower === "stan" && head === "wārs" && pos === "adj") score += 140;
+      else if (prevLower === "stan" && head === "wāran" && pos === "noun") score -= 20;
+    }
+    if (lower === "pintin") {
+      if (prevLower === "stan" && head === "pints" && gl.some(g => /путь|дорог/i.test(g)))
+        score += 140;
+      else if (prevLower === "stan" && head === "pintīs") score -= 40;
+    }
+    if (lower === "wangai") {
+      if (head === "wangā" && pos === "noun") score += 140;
+      else if (head === "wangs") score -= 30;
     }
     if (lower === "pa") {
-      const head = nextNounWithCase(items, idx, ["acc", "dat", "loc"]);
-      const h = head?.headword || "";
-      if (h === "legēnda") {
-        if (gl.some(g => /^по/.test(g))) score += 120;
-        if (gl.some(g => /^под/.test(g))) score -= 80;
-        if (gl.some(g => /^после/.test(g))) score -= 40;
+      // pa + dat. = «под»; pa + acc. = «после»; pa legēndans = «по/согласно».
+      const nextItem = nextWordItem(items, idx);
+      const nextCases = new Set();
+      for (const x of nextItem?.analysis || []) {
+        for (const t of analysisTags(x)) {
+          const m = /(?:^|\.)(?:sg|pl)\.(nom|gen|dat|acc|loc|voc)$/.exec(t);
+          if (m) nextCases.add(m[1]);
+        }
       }
-      if (head && analysisCase(head) === "dat" && gl.some(g => /^под/.test(g))) score += 40;
-      if (head && analysisCase(head) === "acc" && gl.some(g => /^по/.test(g))) score += 20;
+      const headA = nextNounWithCase(items, idx, ["acc", "dat", "loc"]);
+      const h = headA?.headword || "";
+      const target = h === "legēnda" ? "legenda"
+        : nextCases.has("dat") ? "dat"
+        : (nextCases.has("acc") || analysisCase(headA) === "acc") ? "acc"
+        : nextCases.has("loc") ? "loc" : "";
+      if (target === "legenda") {
+        if (gl.some(g => /^по/.test(g))) score += 160;
+        else if (gl.some(g => /^под/.test(g))) score -= 80;
+        else if (gl.some(g => /^после/.test(g))) score -= 60;
+      } else if (target === "dat") {
+        if (gl.some(g => /^под/.test(g))) score += 140;
+        else if (gl.some(g => /^после/.test(g))) score -= 40;
+      } else if (target === "acc") {
+        if (gl.some(g => /^после/.test(g))) score += 140;
+        else if (gl.some(g => /^под/.test(g))) score -= 40;
+      }
+    }
+    if (lower === "madlimai") {
+      if (pos === "intj" && gl.some(g => /пожалуйста|не за что/i.test(g))) score += 180;
+      else if (head === "madlītun") score -= 80;
     }
     if (lower === "šin") {
       const next = nextWordItem(items, idx);
@@ -800,17 +1163,19 @@ function pickRewriteAnalysis(item, items, idx, text){
 
 function rawRewriteItems(d){
   const items = [];
-  let offset = 0;
+  let offset = 0, sep = "";
   for (const tok of d.tokens || []) {
     const text = tok.token || "";
     if (tok.space) {
+      sep += text;
       for (const m of text.matchAll(/\d+/g)) {
         items.push({kind: "num", text: m[0], start: offset + m.index,
-                    end: offset + m.index + m[0].length});
+                    end: offset + m.index + m[0].length, gapBefore: sep});
       }
     } else {
       items.push({kind: "word", text, start: offset, end: offset + text.length,
-                  analysis: tok.analysis || []});
+                  analysis: tok.analysis || [], gapBefore: sep});
+      sep = "";
     }
     offset += text.length;
   }
@@ -836,23 +1201,58 @@ function rewriteSentenceRanges(text){
   return ranges;
 }
 
-function rewritePhraseToken(token, lemma, pos, tag, gloss, caseName = ""){
-  return {token, lemma, pos, tag, gloss: [gloss], _case: caseName, _pos: pos};
+function rewritePhraseToken(token, lemma, pos, tag, gloss, caseName = "", fixed = false){
+  return {token, lemma, pos, tag, gloss: [gloss], _case: caseName, _pos: pos,
+          fixed: fixed || undefined};
 }
 
-function rewriteNormalToken(item, a, dst, note = "", caseName = ""){
+function altAnalysesFor(item, selected, dst, max = 4){
+  const out = [];
+  const seen = new Set();
+  const add = a => {
+    if (!a || out.length >= max) return;
+    const gloss = (a.all_translations?.[dst] || a.translation || []).slice(0, 2).join("|");
+    const key = `${a.headword || ""}|${a.pos || ""}|${gloss}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(a);
+  };
+  add(selected);
+  for (const a of item.analysis || []) {
+    add(a);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+function rewriteNormalToken(item, a, dst, note = "", caseName = "", alts = []){
   const c = caseName || analysisCase(a);
   const tags = displayTags(a, c);
   const tag = [tags.join(", "), note].filter(Boolean).join("; ");
-  return {
+  const selectedKey = `${a?.headword || ""}|${a?.pos || ""}|${(a?.all_translations?.[dst] || a?.translation || []).slice(0, 2).join("|")}`;
+  const altOut = [];
+  for (const x of alts) {
+    const key = `${x?.headword || ""}|${x?.pos || ""}|${(x?.all_translations?.[dst] || x?.translation || []).slice(0, 2).join("|")}`;
+    if (key === selectedKey) continue;
+    const gloss = (x?.all_translations?.[dst] || x?.translation || []).map(cleanGloss).filter(Boolean).slice(0, 4);
+    altOut.push({
+      lemma: x?.headword || item.text,
+      pos: x?.pos || "",
+      tag: analysisTags(x).slice(0, 6).join(", "),
+      gloss,
+    });
+  }
+  const payload = {
     token: item.text,
     lemma: a?.headword || item.text,
     pos: a?.pos || "",
     tag,
-    gloss: [analysisGloss(a, dst, c)].filter(Boolean),
+    gloss: analysisGlossList(a, dst, c),
     _case: c,
     _pos: a?.pos || "",
   };
+  if (altOut.length) payload.alts = altOut;
+  return payload;
 }
 
 function reorderRussian(tokens){
@@ -882,6 +1282,23 @@ function buildSentenceRewriteTokens(items, sentenceText, dst){
   while (i < items.length) {
     const it = items[i];
     const a = it._best;
+
+    // Corpus greetings: Labban dēinan / bētan / naktin, Kaīls ankstāinai / wisēimans.
+    if (it.kind === "word") {
+      const nxt = items[i + 1];
+      if (nxt && nxt.kind === "word") {
+        const phrase = REWRITE_PHRASES[phraseKey(`${it.text} ${nxt.text}`)];
+        if (phrase) {
+          const gloss = String(phrase[dst] || phrase.ru || "").trim();
+          if (gloss) {
+            out.push(rewritePhraseToken(`${it.text} ${nxt.text}`, phrase.headword,
+              "phrase", "приветствие; готовая фраза", gloss, "", true));
+            i += 2;
+            continue;
+          }
+        }
+      }
+    }
 
     // Pāljas 5d., 2023 → 5 марта 2023 года
     if (dst === "ru" && it.kind === "word" && isMonthAnalysis(a)) {
@@ -966,6 +1383,19 @@ function buildSentenceRewriteTokens(items, sentenceText, dst){
     }
 
     if (it.kind === "word") {
+      if (!a) {
+        const cap = /^\p{Lu}/u.test(it.text);
+        out.push({
+          token: it.text,
+          lemma: it.text,
+          pos: cap ? "name" : "",
+          tag: cap ? "неизвестное имя собственное; нет в словаре" : "нет в словаре",
+          gloss: [],
+          unknown: true,
+        });
+        i++;
+        continue;
+      }
       let note = "";
       const c = preferredCase(items, i, a);
       if (a?.headword === "papeisātan" && i === 0) note = "заголовок: написано";
@@ -994,8 +1424,13 @@ function buildSentenceRewriteTokens(items, sentenceText, dst){
       else if (it.text.toLowerCase() === "ast"
                && /^jāu$/i.test(nextWordItem(items, i)?.text || ""))
         note = "связка; в русском опускается";
-      const t = rewriteNormalToken(it, a, dst, note, c);
+      const alts = altAnalysesFor(it, a, dst, 4);
+      const t = rewriteNormalToken(it, a, dst, note, c, alts);
       if (a?.headword === "papeisātan" && i === 0) t.gloss = ["написано"];
+      if (dst === "ru" && a?.headword === "tāns"
+          && analysisTags(a).some(x => /(?:^|\.)pl\.nom$/.test(x))) {
+        t.gloss = ["они"];
+      }
       if (dst === "ru" && a?.headword === "šis" && c === "nom") {
         const next = nextWordItem(items, i);
         if ((next?.analysis || []).some(x => x.headword === "ast" || x.headword === "būtwei")) {
@@ -1023,7 +1458,13 @@ function buildSentenceRewriteTokens(items, sentenceText, dst){
     }
   }
   return (dst === "ru" ? reorderRussian(out) : out)
-    .map(t => ({token: t.token, lemma: t.lemma, pos: t.pos, tag: t.tag, gloss: t.gloss}));
+    .map(t => {
+      const o = {token: t.token, lemma: t.lemma, pos: t.pos, tag: t.tag, gloss: t.gloss};
+      if (t.alts?.length) o.alts = t.alts;
+      if (t.unknown) o.unknown = true;
+      if (t.fixed) o.fixed = true;
+      return o;
+    });
 }
 
 function rewriteGroups(d, dst){

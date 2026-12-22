@@ -491,6 +491,7 @@ class Dictionary:
 
     def _gloss_token(self, word: str, dst: str, limit: int = 3) -> list[dict]:
         q = fold(word)
+        raw = word.strip().casefold().replace("’", "'")
         hits: list[list] = []  # [eid, kind, tag, tags]
         index: dict[int, int] = {}
 
@@ -508,21 +509,40 @@ class Dictionary:
         if not hits:
             head_hits = list(self.by_head.get(q, ()))
             form_hits = list(self.by_form.get(q, ()))
-            candidates = list(dict.fromkeys(
-                [eid for eid in head_hits] + [eid for eid, _, _ in form_hits]))
-            allowed = set(self._prefer_case_homonyms(word, candidates))
+            # (eid, kind, tag, exact spelling?) — fold() ignores vowel length
+            # and diacritics, which otherwise creates false homonyms such as
+            # verb pūja «drinks» vs noun pūjā «feast».
+            cand: list[tuple[int, str, str, bool]] = []
             for eid in head_hits:
-                if eid in allowed:
-                    push(eid, "headword", "")
-            pron_head = any(self.entries[eid].pos == "pron"
-                            for eid in head_hits if eid in allowed)
+                e = self.entries[eid]
+                exact = e.headword.strip().casefold().replace("’", "'") == raw
+                cand.append((eid, "headword", "", exact))
             for eid, form, tag in form_hits:
-                if eid not in allowed:
+                exact = form.strip().casefold().replace("’", "'") == raw
+                cand.append((eid, "form", tag, exact))
+            allowed = set(self._prefer_case_homonyms(
+                word, list(dict.fromkeys(c[0] for c in cand))))
+            cand = [c for c in cand if c[0] in allowed]
+            # Cross-reference entries (↑) exist for search convenience; when
+            # a real lemma/form is present, prefer it, because the xref loses
+            # the inflection tags (asmai → būtwei prs.pl1, not bare asmai).
+            if any(not self.entries[eid].derived_from for eid, *_ in cand):
+                cand = [c for c in cand if not self.entries[c[0]].derived_from]
+            # Prefer exact spelling when available; fall back to folded
+            # matches for texts that omit Prussian diacritics/length marks.
+            if any(c[3] for c in cand):
+                cand = [c for c in cand if c[3]]
+            # Inflected forms carry case/person tags; put them before bare
+            # headword homonyms so the UI/LLM sees the grammar first.
+            cand.sort(key=lambda c: 0 if c[1] == "form" else 1)
+            pron_head = any(
+                kind == "headword" and self.entries[eid].pos == "pron"
+                for eid, kind, _, _ in cand)
+            for eid, kind, tag, _exact in cand:
+                if kind == "form" and pron_head and self.entries[eid].pos == "pron":
                     continue
-                if pron_head and self.entries[eid].pos == "pron":
-                    continue
-                push(eid, "form", tag)
-        if not hits:
+                push(eid, kind, tag)
+        if not hits and len(q) >= 3:
             for key in self._prefix_keys(self._head_keys, q, limit):
                 for eid in self.by_head[key]:
                     push(eid, "headword", "")
@@ -550,6 +570,9 @@ class Dictionary:
         return out
 
     def gloss(self, text: str, src: str = "prs", dst: str = "ru") -> dict:
+        # Normalise decomposed diacritics (e.g. i + combining macron from
+        # pasted subtitles) so TOKEN_RE never splits one Prussian word.
+        text = unicodedata.normalize("NFC", str(text or ""))
         out: list[dict] = []
         pos = 0
         if src == "prs":
@@ -558,7 +581,7 @@ class Dictionary:
                     out.append({"token": text[pos:token.start()], "space": True})
                 t = token.group(0)
                 out.append({"token": t, "space": False,
-                            "analysis": self._gloss_token(t, dst, limit=3)})
+                            "analysis": self._gloss_token(t, dst, limit=4)})
                 pos = token.end()
         else:
             # Reverse direction: a multi-word dictionary translation (phrase

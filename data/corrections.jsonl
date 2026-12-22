@@ -1,1 +1,6 @@
 {"headword":"pass","pos":"noun","translations":{"ru":["паспорт"]}}
+{"headword": "Nōrwegija", "pos": "noun", "gender": "fem", "translations": {"ru": ["Норвегия"]}, "forms": [{"form": "Nōrwegija", "tag": "sg.nom"}, {"form": "Nōrwegijas", "tag": "pl.nom"}, {"form": "Nōrwegijas", "tag": "sg.gen"}, {"form": "Nōrwegijan", "tag": "pl.gen"}, {"form": "Nōrwegijai", "tag": "sg.dat"}, {"form": "Nōrwegijamans", "tag": "pl.dat"}, {"form": "Nōrwegijan", "tag": "sg.acc"}, {"form": "Nōrwegijans", "tag": "pl.acc"}]}
+{"headword":"prawerru","pos":"adv","translations":{"ru":["надо","нужно","пригодно"]}}
+{"headword":"swāise","pos":"","translations":{"ru":["свой","себя"]}}
+{"headword": "gārbs", "pos": "noun", "forms": [{"form": "gārbs", "tag": "sg.nom"}, {"form": "garbāi", "tag": "pl.nom"}, {"form": "gārbas", "tag": "sg.gen"}, {"form": "gārban", "tag": "pl.gen"}, {"form": "gārbu", "tag": "sg.dat"}, {"form": "garbammans", "tag": "pl.dat"}, {"form": "garbāmans", "tag": "pl.dat"}, {"form": "gārban", "tag": "sg.acc"}, {"form": "gārbans", "tag": "pl.acc"}]}
+{"headword": "Mānts", "pos": "name", "forms": [{"form": "Mānts", "tag": "sg.nom"}, {"form": "Māntan", "tag": "sg.acc"}]}

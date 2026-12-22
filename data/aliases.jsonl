@@ -11,3 +11,25 @@
 {"alias": "Mants", "target": "name-m-Mānts", "note": "вариант без диакритики"}
 {"alias": "m", "target": "mettan", "note": "сокращение m. / m = mettan (год, лет)"}
 {"alias": "d", "target": "dēinā", "note": "сокращение d. / d = dēinā (день)"}
+{"alias": "skatātun", "target": "skaitātun", "note": "вариант написания в субтитрах канала; ср. skaitātun «читать»"}
+{"alias": "pūjamai", "target": "pūtun-2", "note": "форма 1 л. мн. ч. наст. вр. в субтитрах канала; ср. словарное pūjimai"}
+{"alias": "dessimt", "target": "dessimts", "note": "написание в субтитрах канала; ср. dessimts «десятка, десять»"}
+{"alias": "būlaimai", "target": "būtwei", "note": "вариант формы subj.pl1 būlimai «(мы) были бы» в субтитрах канала (Ik mes būlaimai stwen)"}
+{"alias": "srūsjan", "target": "strūsis", "note": "написание в субтитрах без t (ср. strūsjan); контекст: sen srūsjan, iz stan srūsjan «страус»"}
+{"alias": "ebtikusis", "target": "ebtiktun_si", "note": "написание ebtikusis в субтитрах (ср. ebtikkusis, part.prf.act.msc.pl.nom); EN: you/we have met"}
+{"alias": "walninimai", "target": "walnintun", "note": "форма 1 л. мн. в субтитрах (ср. walninnimai); EN: improve the Prussian dictionary"}
+{"alias": "sanskrittas", "target": "sanskrits", "note": "написание в субтитрах с двойным tt (ср. sanskritas); речь о санскрите"}
+{"alias": "sanskrtitan", "target": "sanskrits", "note": "написание в субтитрах; EN: from Sanskrit (iz sanskrtitan)"}
+{"alias": "pznzdau", "target": "panzdau", "note": "опечатка в субтитрах (ср. panzdau «потом»); EN: He then got a different idea"}
+{"alias": "kaadan", "target": "kaddan-1", "note": "написание в субтитрах (ср. kaddan «когда»); EN: When it was?"}
+{"alias": "bllan", "target": "bilā", "note": "опечатка в субтитрах (пропущено i, ср. billan «язык»); EN: this language"}
+{"alias": "maazi", "target": "mazītwei", "note": "опечатка в субтитрах (ср. mazzi «может/могу»); EN: i can't answer"}
+{"alias": "labbao", "target": "labbai", "note": "написание в субтитрах (ср. labbai «хорошо»); EN: i know not so well"}
+{"alias": "spāts", "target": "spārts-3", "note": "опечатка в субтитрах (ср. spārts «очень»); EN: didn't see too much"}
+{"alias": "perwaidinas", "target": "perwaidīntun_si", "note": "написание в субтитрах (ср. perwaidinna si «кажется»); EN: How it seems to them"}
+{"alias": "pelkei", "target": "pelki", "note": "форма в субтитрах (ср. словарное pelkjai); EN: in this swamp"}
+{"alias": "pelkin", "target": "pelki", "note": "форма в субтитрах (ср. словарное pelkjan); EN: from that swamp"}
+{"alias": "ragtagreīli", "target": "rugtāgreili", "note": "написание в субтитрах; EN: Sour cream (ср. rugtāgreili «сметана»)"}
+{"alias": "pagaūsenji", "target": "pagaūsenis", "note": "написание в субтитрах (ср. pagaūsenju); EN: in the beginning"}
+{"alias": "meenei", "target": "as", "note": "написание в субтитрах (ср. mennei, дат. п. от as «я»); EN: for me"}
+{"alias": "Ērkun", "target": "name-m-Gērks", "note": "форма вин. п. имени Ērks/Gērks в субтитрах; EN: about this Herkus Mantas"}
