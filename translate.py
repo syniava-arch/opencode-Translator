@@ -55,7 +55,8 @@ GENDER_RU = {"masc": "муж.", "fem": "жен.", "neut": "ср.",
              "msc": "муж.", "neu": "ср."}
 
 CASE_RU = {"nom": "Именительный", "gen": "Родительный",
-           "dat": "Дательный", "acc": "Винительный"}
+           "dat": "Дательный", "acc": "Винительный",
+           "voc": "Звательный"}
 
 PERSON_RU = {"sg1": "я", "sg2": "ты", "sp3": "он / она / оно",
              "pl1": "мы", "pl2": "вы", "sp3p": "они"}
@@ -316,12 +317,16 @@ class Dictionary:
             return " / ".join(cells.get(tag, ()))
 
         if entry.pos == "noun" and cells:
+            rows = [{"label": CASE_RU[c], "cells": [cell(f"sg.{c}"), cell(f"pl.{c}")]}
+                    for c in ("nom", "gen", "dat", "acc")]
+            if cell("sg.voc") or cell("pl.voc"):
+                rows.append({"label": CASE_RU["voc"],
+                             "cells": [cell("sg.voc"), cell("pl.voc")]})
             return {"type": "noun", "tables": [{
                 "title": None, "kind": "cases",
                 "corner": "Падеж",
                 "columns": ["Единственное", "Множественное"],
-                "rows": [{"label": CASE_RU[c], "cells": [cell(f"sg.{c}"), cell(f"pl.{c}")]}
-                         for c in ("nom", "gen", "dat", "acc")]}]}
+                "rows": rows}]}
 
         if entry.pos in ("adj", "num", "pron") and cells:
             tables = []

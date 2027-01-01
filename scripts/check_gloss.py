@@ -44,6 +44,14 @@ REVERSE_CASES = [
     ("ru", "конопля", "kanappja"),
     ("ru", "билет", "billets"),
     ("ru", "чаще", "deznimais"),
+    # awizi.twanksta.org corpus additions (2027-01-01).
+    ("ru", "календарный", "kalēndisks"),
+    ("ru", "астрономический", "astronōmisks"),
+    ("ru", "художница", "kunsteniki"),
+    ("ru", "никогда", "nikaddan"),
+    ("ru", "недалеко", "nitāli"),
+    ("ru", "невозможно", "nimazīngi"),
+    ("ru", "признание", "pazināsna"),
 ]
 
 # (Prussian token, expected headword among candidates, Russian gloss fragment)
@@ -88,6 +96,23 @@ FORWARD_CASES = [
     ("zālisks", "zālisks", "травяной"),
     ("Madlimai", "madlimai", "пожалуйста"),
     ("madlimai", "madlimai", "пожалуйста"),
+    # awizi.twanksta.org corpus forms and additions (2027-01-01).
+    ("dēiwe", "Dēiws", "Бог"),
+    ("Dēiwe", "Dēiws", "Бог"),
+    ("mettai", "mettan", "год"),
+    ("kalēndiskan", "kalēndisks", "календарный"),
+    ("kalēndiskas", "kalēndisks", "календарный"),
+    ("kalēndiskans", "kalēndisks", "календарный"),
+    ("astronōmiska", "astronōmisks", "астрономический"),
+    ("astronōmiskai", "astronōmisks", "астрономический"),
+    ("kunsteniki", "kunsteniki", "художница"),
+    ("nikaddan", "nikaddan", "никогда"),
+    ("nitāli", "nitāli", "недалеко"),
+    ("nimazīngi", "nimazīngi", "невозможно"),
+    ("pazināsnan", "pazināsna", "признание"),
+    ("empēreniskai", "empēriniskai", "в общем"),
+    ("ūnzai", "wūnzai", "наверху"),
+    ("mts", "mettasimtan", "век"),
 ]
 
 
@@ -138,6 +163,22 @@ def check_corrections(dictionary: Dictionary) -> int:
     else:
         failed += 1
         print(f"FAIL correction Nōrwegija: found {len(nor)} entries")
+
+    deiws = [e for e in dictionary.entries.values() if e.headword == "Dēiws"]
+    if len(deiws) == 1 and any(
+            f == "Dēiwe" and tag == "sg.voc" for f, tag in deiws[0].forms):
+        print("ok   correction Dēiws: Dēiwe (sg.voc)")
+    else:
+        failed += 1
+        print("FAIL correction Dēiws: missing Dēiwe (sg.voc)")
+
+    mettan = [e for e in dictionary.entries.values() if e.headword == "mettan"]
+    if len(mettan) == 1 and any(
+            f == "mettai" and tag == "pl.nom" for f, tag in mettan[0].forms):
+        print("ok   correction mettan: mettai (pl.nom)")
+    else:
+        failed += 1
+        print("FAIL correction mettan: missing mettai (pl.nom)")
 
     # Decomposed diacritics in pasted subtitles must stay one token.
     nfd = unicodedata.normalize("NFD", "Pūjamai, prūsiskans")

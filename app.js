@@ -8,7 +8,7 @@
 (() => {
   "use strict";
 
-  const DATA_URL = "data/dictionary.json?v=c88fc16029";
+  const DATA_URL = "data/dictionary.json?v=4d9df5d8b1";
   const LANGS = ["ru", "en", "de", "lt", "lv", "pl"];
   const LANGSET = new Set(LANGS);
 
@@ -21,7 +21,7 @@
   };
   const NAME_POS = new Set(["name", "surname"]);
   const GENDER_RU = { masc: "муж.", fem: "жен.", neut: "ср.", msc: "муж.", neu: "ср." };
-  const CASE_RU = { nom: "Именительный", gen: "Родительный", dat: "Дательный", acc: "Винительный" };
+  const CASE_RU = { nom: "Именительный", gen: "Родительный", dat: "Дательный", acc: "Винительный", voc: "Звательный" };
   const TENSE_RU = { prs: "Настоящее", prt: "Прошедшее", subj: "Сослагательное" };
   const PART_RU = {
     "part.prs.act": "Причастие настоящего времени, действительное",
@@ -300,12 +300,16 @@
     const has = tag => (cell(tag) || "").length > 0;
 
     if (e.pos === "noun" && e.forms.length) {
+      const rows = ["nom", "gen", "dat", "acc"].map(c => ({
+        label: CASE_RU[c], cells: [cell(`sg.${c}`), cell(`pl.${c}`)],
+      }));
+      if (has("sg.voc") || has("pl.voc")) {
+        rows.push({ label: CASE_RU.voc, cells: [cell("sg.voc"), cell("pl.voc")] });
+      }
       return { type: "noun", tables: [{
         title: null, kind: "cases", corner: "Падеж",
         columns: ["Единственное", "Множественное"],
-        rows: ["nom", "gen", "dat", "acc"].map(c => ({
-          label: CASE_RU[c], cells: [cell(`sg.${c}`), cell(`pl.${c}`)],
-        })),
+        rows,
       }] };
     }
 

@@ -33,3 +33,6 @@
 {"alias": "pagaūsenji", "target": "pagaūsenis", "note": "написание в субтитрах (ср. pagaūsenju); EN: in the beginning"}
 {"alias": "meenei", "target": "as", "note": "написание в субтитрах (ср. mennei, дат. п. от as «я»); EN: for me"}
 {"alias": "Ērkun", "target": "name-m-Gērks", "note": "форма вин. п. имени Ērks/Gērks в субтитрах; EN: about this Herkus Mantas"}
+{"alias": "empēreniskai", "target": "empēriniskai", "note": "написание в корпусе awizi (ср. empēriniskai «в общем, вообще»); 10 вхождений"}
+{"alias": "ūnzai", "target": "wūnzai", "note": "написание в корпусе awizi без w- (ср. wūnzai «наверху, вверх»); 6 вхождений"}
+{"alias": "mts", "target": "mettasimtan", "note": "сокращение mts. = mettasimtan «век (столетие)» в датах; по корпусу awizi (81 вхождение)"}
