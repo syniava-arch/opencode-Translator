@@ -8,7 +8,7 @@
 (() => {
   "use strict";
 
-  const DATA_URL = "data/dictionary.json?v=fe18465ce3";
+  const DATA_URL = "data/dictionary.json?v=63adf0b849";
   const LANGS = ["ru", "en", "de", "lt", "lv", "pl"];
   const LANGSET = new Set(LANGS);
 
@@ -466,7 +466,9 @@
         push(c.e, c.kind, c.tag);
       }
     }
-    if (!hits.length && q.length >= 3) {
+    // tīt (tēt «так») and sēimin (sēimī «семья») are Wp/prg forms: do not
+    // prefix-match them to tītels «титул» / seimīnan «домочадцы».
+    if (!hits.length && q.length >= 3 && q !== "tit" && q !== "seimin") {
       for (const key of prefixKeys(DB.headKeys, q, limit)) {
         for (const e of DB.headMap.get(key) || []) push(e, "headword", "");
       }

@@ -299,7 +299,7 @@
   </footer>
 </div>
 
-<script src="app.js?v=fe18465ce3"></script>
+<script src="app.js?v=63adf0b849"></script>
 <script>
 const LANGS = {ru:"Русский", en:"English", de:"Deutsch", lt:"Lietuvių", lv:"Latviešu", pl:"Polski"};
 const state = {lang:"ru", q:"", results:[], active:-1, sug:[]};
@@ -657,6 +657,97 @@ function analysisGlossList(a, dst, c = ""){
   return out;
 }
 
+// Wp/prg tīt is the spelling variant of tēt «так» (not tītels «титул»).
+const TET_GLOSS = {ru: "так", en: "so", de: "so", lt: "taip", lv: "tā", pl: "tak"};
+// Wp/prg sēimin = acc.sg of sēimī «семья, семейство» (iz sēimin stēisan X).
+const SEIMIN_GLOSS = {
+  ru: ["семья", "семейство"], en: ["family"], de: ["Familie"],
+  lt: ["šeima"], lv: ["ģimene"], pl: ["rodzina"],
+};
+// Wp/prg title Līkuts Kunegiks = «великий князь» (not the personal names
+// Līkuts / Kunegiks from the name list).
+const GRAND_DUKE_GLOSS = {
+  nom: {ru: "великий князь", en: "grand duke", de: "Großfürst",
+        lt: "didysis kunigaikštis", lv: "lielkņazs", pl: "wielki książę"},
+  gen: {ru: "великого князя", en: "of the grand duke", de: "des Großfürsten",
+        lt: "didžiojo kunigaikščio", lv: "lielkņaza", pl: "wielkiego księcia"},
+  voc: {ru: "великий князь", en: "grand duke", de: "Großfürst",
+        lt: "didysis kunigaikštis", lv: "lielkņazs", pl: "wielki książę"},
+};
+// Wp/prg (Prusaspīra) forms of zmōi «человек, люди»: dictionary headword
+// has the Twānksta forms zmōi/zmānes/zmānin/zmānins; these are the same lexeme.
+const ZMUI_FORMS = {
+  zmui: {
+    tag: "ед. ч., им. п. (вариант Prusaspīra)", caseName: "nom",
+    gloss: {ru: ["человек"], en: ["person", "human"], de: ["Mensch"],
+            lt: ["žmogus"], lv: ["cilvēks"], pl: ["człowiek"]},
+  },
+  zmunei: {
+    tag: "мн. ч., им. п. (вариант Prusaspīra)", caseName: "nom",
+    gloss: {ru: ["люди", "народы"], en: ["people", "peoples"], de: ["Menschen", "Völker"],
+            lt: ["žmonės", "tautos"], lv: ["cilvēki", "tautas"], pl: ["ludzie", "narody"]},
+  },
+  zmunin: {
+    tag: "род. п. мн. ч. / вин. п. ед. ч. (вариант Prusaspīra)", caseName: "gen",
+    gloss: {ru: ["людей", "человека"], en: ["of people", "person"], de: ["der Menschen", "den Menschen"],
+            lt: ["žmonių", "žmogų"], lv: ["cilvēku"], pl: ["ludzi", "człowieka"]},
+  },
+  zmunins: {
+    tag: "мн. ч., вин. п. (вариант Prusaspīra)", caseName: "acc",
+    gloss: {ru: ["людей"], en: ["people"], de: ["Menschen"],
+            lt: ["žmones"], lv: ["cilvēkus"], pl: ["ludzi"]},
+  },
+  zmunes: {
+    tag: "ед. ч., род. п. (вариант Prusaspīra)", caseName: "gen",
+    gloss: {ru: ["человека"], en: ["of the person", "human"], de: ["des Menschen"],
+            lt: ["žmogaus"], lv: ["cilvēka"], pl: ["człowieka"]},
+  },
+};
+// Wp/prg variants of mēstan «город» (Prusaspīra: ē → ī/i; no other meaning).
+const MESTAN_FORMS = {
+  mistan: {
+    tag: "ед. ч., им./вин. п. (или род. п. мн. ч.) (вариант Prusaspīra)", caseName: "",
+    gloss: {ru: ["город", "города", "городов"], en: ["city", "cities"], de: ["Stadt", "Städte"],
+            lt: ["miestas", "miestai"], lv: ["pilsēta", "pilsētas"], pl: ["miasto", "miasta"]},
+  },
+  mistas: {
+    tag: "ед. ч., род. п. (вариант Prusaspīra)", caseName: "gen",
+    gloss: {ru: ["города"], en: ["of the city", "city's"], de: ["der Stadt"],
+            lt: ["miesto"], lv: ["pilsētas"], pl: ["miasta"]},
+  },
+  mistu: {
+    tag: "ед. ч., дат. п. (вариант Prusaspīra)", caseName: "dat",
+    gloss: {ru: ["городу"], en: ["to the city"], de: ["der Stadt"],
+            lt: ["miestui"], lv: ["pilsētai"], pl: ["miastu"]},
+  },
+  mistans: {
+    tag: "мн. ч., вин. п. (вариант Prusaspīra)", caseName: "acc",
+    gloss: {ru: ["города"], en: ["cities"], de: ["Städte"],
+            lt: ["miestus"], lv: ["pilsētas"], pl: ["miasta"]},
+  },
+  mistai: {
+    tag: "мн. ч., им. п. (вариант Prusaspīra)", caseName: "nom",
+    gloss: {ru: ["города"], en: ["cities"], de: ["Städte"],
+            lt: ["miestai"], lv: ["pilsētas"], pl: ["miasta"]},
+  },
+  mistammans: {
+    tag: "мн. ч., дат. п. (вариант Prusaspīra)", caseName: "dat",
+    gloss: {ru: ["городам"], en: ["to the cities"], de: ["den Städten"],
+            lt: ["miestams"], lv: ["pilsētām"], pl: ["miastom"]},
+  },
+};
+// Present active participle of turītun «иметь» (not in the dictionary forms).
+const TURINT_FORMS = new Set([
+  "turintei", "turintin", "turintins", "turintis", "turinti", "turints",
+]);
+const TURINT_GLOSS = {
+  ru: ["имеющий", "имеющая", "имеющие", "имея"],
+  en: ["having", "who has", "who have"],
+  de: ["habend", "der hat", "die haben"],
+  lt: ["turintis", "turinti", "turintys"],
+  lv: ["kam ir", "turošs", "turoši"],
+  pl: ["mający", "mająca", "mający (os.)"],
+};
 // Greetings confirmed by the channel corpus (Prūsiska Tāliwidāsna).
 // Pure greeting sentences are returned by the Worker without an LLM call.
 const REWRITE_PHRASES = {
@@ -1032,6 +1123,39 @@ function pickRewriteAnalysis(item, items, idx, text){
       else if (head === "prawerrus") score -= 10;
     }
     if (lower === "walns" && head === "walns") score += 140;
+    // Wp/prg: gimtāi zmūnei = «коренные народы» (gīmts «родной»),
+    // gimtāi pra ... / gimtāi + verb = «рождённые» (gīmtwei), not gīmtan «пол».
+    if (lower === "gimtāi" || lower === "gimtai") {
+      const nextAfter = next ? nextWordItem(items, items.indexOf(next)) : null;
+      const nextVerb = (next?.analysis || []).some(x => x.pos === "verb")
+        || ((nextLower === "ni" || nextLower === "ni")
+            && (nextAfter?.analysis || []).some(x => x.pos === "verb"));
+      if (head === "gīmtwei" && pos === "verb" && (nextLower === "pra" || nextVerb)) score += 220;
+      else if (head === "gīmts" && pos === "adj" && nextLower !== "pra" && !nextVerb) score += 160;
+      else if (head === "gīmtan" && pos === "noun") score -= 100;
+    }
+    // Wp/prg: ast bilītan (per X) = «называется (X)» (bilītun si «называться»),
+    // attributive bilītan hypostom = «называемый» (bilītun «называть»), not «говорить».
+    if (/^bilīt/.test(lower)) {
+      const afterBe = prevLower === "ast" || prevLower === "būwi" || prevLower === "būtwei"
+        || (prev?.analysis || []).some(x => x.headword === "būtwei");
+      const naming = gl.some(g => /называ/.test(g));
+      if (naming) score += afterBe ? 200 : 120;
+      if (head === "bilītun si" && afterBe) score += 40;
+      else if (gl.some(g => /^(?:говорить|значить)$/.test(g))) score -= afterBe ? 80 : 30;
+    }
+    // Wp/prg: dātan after ast / pastāi / turīntei is the passive participle of
+    // dātun «дать» or adj dāts «данный», not the noun dātan «дата, данные».
+    if (lower === "dātan") {
+      const aux = prevLower === "ast" || prevLower === "būwi" || prevLower === "būtwei"
+        || prevHeads.includes("būtwei") || /^pastā/.test(prevLower)
+        || /^tur[īi]nt/.test(prevLower);
+      if (aux) {
+        if (head === "dātun" && pos === "verb") score += 180;
+        else if (head === "dāts" && pos === "adj") score += 100;
+        else if (head === "dātan" && pos === "noun") score -= 80;
+      }
+    }
     if (lower === "be") {
       // In the channel corpus be is the conjunction «и» (also in "be wissan" = «и всё»).
       if (pos === "cconj") score += 100;
@@ -1282,6 +1406,61 @@ function buildSentenceRewriteTokens(items, sentenceText, dst){
   while (i < items.length) {
     const it = items[i];
     const a = it._best;
+    const titVariant = it.kind === "word" && phraseKey(it.text) === "tit";
+
+    // Wp/prg title Līkuts Kunegiks / Līkutas Kunegikas / Līkute Kunegike.
+    if (it.kind === "word" && /^likut/.test(phraseKey(it.text))) {
+      const nxt = items[i + 1];
+      if (nxt && nxt.kind === "word" && /^kunegik/.test(phraseKey(nxt.text))) {
+        const k = phraseKey(it.text);
+        const form = k === "likutas" ? "gen" : k === "likute" ? "voc" : "nom";
+        const g = GRAND_DUKE_GLOSS[form] || GRAND_DUKE_GLOSS.nom;
+        out.push(rewritePhraseToken(`${it.text} ${nxt.text}`, "līkuts kunegiks",
+          "phrase", "титул: великий князь", g[dst] || g.ru,
+          form === "gen" ? "gen" : "nom"));
+        i += 2;
+        continue;
+      }
+    }
+
+    // Wp/prg sēimin = форма sēimī «семья, семейство» (не домочадцы).
+    if (it.kind === "word" && phraseKey(it.text) === "seimin") {
+      out.push({token: it.text, lemma: "sēimī", pos: "noun",
+                tag: "форма sēimī «семья, семейство»",
+                gloss: (SEIMIN_GLOSS[dst] || SEIMIN_GLOSS.ru).slice(),
+                _case: "acc", _pos: "noun"});
+      i++;
+      continue;
+    }
+
+    // Wp/prg zmūi / zmūnei / zmūnin / zmūnins / zmūnes (вариант Prusaspīra).
+    if (it.kind === "word") {
+      const pk = phraseKey(it.text);
+      const z = ZMUI_FORMS[pk];
+      if (z) {
+        out.push({token: it.text, lemma: "zmōi", pos: "noun", tag: z.tag,
+                  gloss: (z.gloss[dst] || z.gloss.ru).slice(),
+                  _case: z.caseName, _pos: "noun"});
+        i++;
+        continue;
+      }
+      const m = MESTAN_FORMS[pk];
+      if (m) {
+        out.push({token: it.text, lemma: "mēstan", pos: "noun", tag: m.tag,
+                  gloss: (m.gloss[dst] || m.gloss.ru).slice(),
+                  _case: m.caseName, _pos: "noun"});
+        i++;
+        continue;
+      }
+      if (TURINT_FORMS.has(pk)) {
+        out.push({token: it.text, lemma: "turītun", pos: "verb",
+                  tag: "причастие turītun «иметь» (вариант Prusaspīra)",
+                  gloss: (TURINT_GLOSS[dst] || TURINT_GLOSS.ru).slice(),
+                  _case: "", _pos: "verb"});
+        i++;
+        continue;
+      }
+    }
 
     // Corpus greetings: Labban dēinan / bētan / naktin, Kaīls ankstāinai / wisēimans.
     if (it.kind === "word") {
@@ -1383,6 +1562,13 @@ function buildSentenceRewriteTokens(items, sentenceText, dst){
     }
 
     if (it.kind === "word") {
+      if (titVariant) {
+        out.push({token: it.text, lemma: "tēt", pos: "adv",
+                  tag: "вариант tēt «так»; tīt dīgi = «также, а также»",
+                  gloss: [TET_GLOSS[dst] || TET_GLOSS.ru], _case: "", _pos: "adv"});
+        i++;
+        continue;
+      }
       if (!a) {
         const cap = /^\p{Lu}/u.test(it.text);
         out.push({
@@ -1426,6 +1612,23 @@ function buildSentenceRewriteTokens(items, sentenceText, dst){
         note = "связка; в русском опускается";
       const alts = altAnalysesFor(it, a, dst, 4);
       const t = rewriteNormalToken(it, a, dst, note, c, alts);
+      // Wp/prg: turītun + tikrōmin/tikrōmins = «право/права» (not «правая сторона»),
+      // and zmūnes/zmūnin ... tikrōmin = «права человека / коренных народов».
+      if (["tikrōmin", "tikrōmins", "tikrōmis"].includes(it.text.toLowerCase())) {
+        let rightsCtx = false;
+        let seen = 0;
+        for (let j = i - 1; j >= 0 && seen < 4; j--) {
+          const p = items[j];
+          if (p.kind !== "word") continue;
+          seen++;
+          const pt = phraseKey(p.text);
+          if (/^(?:turit|turint|zmu|zma|zmo|gimt|tikrom)/.test(pt)) rightsCtx = true;
+        }
+        if (rightsCtx) {
+          t.gloss = [t.gloss[0] || "право"];
+          t.tag = [t.tag, "право (turītun/zmūnes + tikrōmin)"].filter(Boolean).join("; ");
+        }
+      }
       if (a?.headword === "papeisātan" && i === 0) t.gloss = ["написано"];
       if (dst === "ru" && a?.headword === "tāns"
           && analysisTags(a).some(x => /(?:^|\.)pl\.nom$/.test(x))) {
